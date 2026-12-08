@@ -1,0 +1,40 @@
+{
+  "version": "1.1.0",
+  "en": [
+    { "term": "modern", "reason": "Subjective visual term with no measurable design or technical standard given." },
+    { "term": "professional", "reason": "No specific quality criteria, references, or target standard specified." },
+    { "term": "attractive", "reason": "Aesthetic preference without concrete visual references or brand guidelines." },
+    { "term": "clean", "reason": "Subjective layout/design term with no concrete style reference or example." },
+    { "term": "simple", "reason": "No defined limit on pages, screens, or feature complexity." },
+    { "term": "minimal", "reason": "Subjective scope/style term without concrete boundaries." },
+    { "term": "fast", "reason": "No measurable performance metric (e.g. load time) or delivery date specified." },
+    { "term": "quickly", "reason": "Relative timeline term with no target delivery date or timeframe." },
+    { "term": "asap", "reason": "Urgent phrasing without a concrete calendar deadline." },
+    { "term": "urgent", "reason": "Urgent phrasing without a concrete calendar deadline." },
+    { "term": "soon", "reason": "Relative timeframe with no specific target date." },
+    { "term": "later", "reason": "Open-ended dependency timing that could block delivery." },
+    { "term": "upcoming", "reason": "Relative timing reference with no concrete calendar date." },
+    { "term": "secure", "reason": "No concrete security standard, authentication flow, or compliance requirement specified." },
+    { "term": "flexible", "reason": "Flexibility wording attached to a project constraint without a confirmed boundary.", "attachedOnly": true },
+    { "term": "user-friendly", "reason": "No specific usability criteria, user flows, or accessibility target defined." },
+    { "term": "affordable", "reason": "Budget expectation is unquantified with no numeric range." },
+    { "term": "high quality", "reason": "No objective acceptance criteria or quality benchmark provided." },
+    { "term": "advanced", "reason": "Feature complexity is unspecified without concrete functional details." },
+    { "term": "nice", "reason": "Vague aesthetic description without references." },
+    { "term": "good", "reason": "Subjective quality term without measurable criteria." },
+    { "term": "premium", "reason": "No concrete design, motion, or production standard defined." },
+    { "term": "eye-catching", "reason": "Visual direction is subjective without reference examples." }
+  ],
+  "hi": [
+    { "term": "आधुनिक", "reason": "Subjective design term ('modern') without concrete style references." },
+    { "term": "जल्दी", "reason": "Relative timeline ('quickly') with no concrete delivery date." },
+    { "term": "बाद में", "reason": "Open-ended timing ('later') for a client dependency without a date." },
+    { "term": "आकर्षक", "reason": "Subjective visual term ('attractive') without concrete examples." },
+    { "term": "अच्छा", "reason": "Subjective quality term ('good') without measurable acceptance criteria." },
+    { "term": "बढ़िया", "reason": "Subjective quality term ('great') without measurable acceptance criteria." },
+    { "term": "सरल", "reason": "No concrete limit on screens, pages, or complexity ('simple')." },
+    { "term": "सस्ता", "reason": "Unquantified budget term ('affordable/cheap') without a numeric range." },
+    { "term": "प्रोफेशनल", "reason": "No concrete benchmark or visual reference provided ('professional')." },
+    { "term": "क्लीन", "reason": "Subjective design term ('clean') without visual examples." }
+  ]
+}

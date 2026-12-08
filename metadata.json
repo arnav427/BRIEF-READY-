@@ -1,0 +1,6 @@
+{
+  "name": "BriefReady",
+  "description": "Make the scope clear before the work begins. Evidence-verified project clarity and scope management platform for freelancers, small teams, and agencies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

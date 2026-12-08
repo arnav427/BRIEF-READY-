@@ -1,0 +1,93 @@
+{
+  "version": "1.0.0",
+  "projectCategory": "digital_marketing",
+  "applicableDecisions": ["scope", "features", "content_owner", "deadline", "budget", "platform", "acceptance"],
+  "items": [
+    {
+      "id": "mkt.platforms",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "platform",
+      "applicability": "required",
+      "label": "Target marketing channels and platforms",
+      "category": "platform",
+      "resolutionState": "unresolved",
+      "questionTemplate": "Which platforms should the campaign run on (e.g. Google Ads, Meta/Instagram, LinkedIn, Email)?",
+      "why": "Each platform requires distinct ad formats, targeting setup, and tracking pixels.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 2, "cost": 1, "delivery": 1, "technical": 1 },
+      "satisfiedBy": ["google ads", "meta", "facebook", "instagram", "linkedin", "email", "seo", "tiktok"]
+    },
+    {
+      "id": "mkt.audience",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "scope",
+      "applicability": "required",
+      "label": "Target audience and campaign objective",
+      "category": "deliverable",
+      "resolutionState": "unresolved",
+      "questionTemplate": "Who is the target audience (location, segment) and what is the primary campaign goal (leads, sales, awareness)?",
+      "why": "Campaign objective defines funnel setup, conversion events, and creative messaging.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 2, "cost": 1, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["audience", "leads", "sales", "conversions", "awareness", "target market"]
+    },
+    {
+      "id": "mkt.cadence",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "features",
+      "applicability": "recommended",
+      "label": "Content frequency and creative production",
+      "category": "content_ownership",
+      "resolutionState": "unresolved",
+      "questionTemplate": "How many posts or ad creatives are needed per week, and who will produce the visuals and ad copy?",
+      "why": "Creative volume and asset ownership determine ongoing weekly workload.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 2, "cost": 2, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["posts per week", "frequency", "ad creatives", "copy", "assets", "content calendar"]
+    },
+    {
+      "id": "mkt.budget",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "budget",
+      "applicability": "required",
+      "label": "Ad spend vs. management fee budget",
+      "category": "budget",
+      "resolutionState": "unresolved",
+      "questionTemplate": "What is the separate monthly media ad spend budget versus the campaign management fee?",
+      "why": "Separating ad spend from service fees avoids billing misunderstandings.",
+      "expectedAnswer": "number",
+      "impact": { "scope": 2, "cost": 2, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["budget", "ad spend", "$", "₹", "€", "£"],
+      "satisfiedCategories": ["budget"]
+    },
+    {
+      "id": "mkt.duration",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "deadline",
+      "applicability": "required",
+      "label": "Campaign start date and duration",
+      "category": "deadline",
+      "resolutionState": "unresolved",
+      "questionTemplate": "When should the campaign launch and for how many weeks or months will it run?",
+      "why": "Campaign length governs optimization cycles and pacing.",
+      "expectedAnswer": "date",
+      "impact": { "scope": 1, "cost": 1, "delivery": 2, "technical": 0 },
+      "satisfiedBy": ["duration", "months", "weeks", "launch date", "deadline"],
+      "satisfiedCategories": ["deadline"]
+    },
+    {
+      "id": "mkt.metrics_reporting",
+      "projectCategory": "digital_marketing",
+      "parentCategory": "acceptance",
+      "applicability": "required",
+      "label": "KPIs and reporting frequency",
+      "category": "acceptance",
+      "resolutionState": "unresolved",
+      "questionTemplate": "Which success metrics (e.g. CPA, ROAS, qualified leads) will be tracked and how often would you like performance reports?",
+      "why": "Agreed KPIs and reporting intervals define transparent campaign evaluation.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 1, "cost": 1, "delivery": 1, "technical": 1 },
+      "satisfiedBy": ["kpi", "metrics", "roas", "cpa", "reporting", "weekly report", "monthly report", "analytics"]
+    }
+  ]
+}

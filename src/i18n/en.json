@@ -1,0 +1,70 @@
+{
+  "brand": "BriefReady",
+  "tagline": "Make the scope clear before the work begins.",
+  "nav": {
+    "analyse": "Create Project Brief",
+    "projects": "Projects",
+    "privacy": "Settings & Privacy",
+    "signIn": "Sign In",
+    "signOut": "Sign Out"
+  },
+  "header": {
+    "tryExample": "Try an example request",
+    "exampleLabel": "Example text, not your data",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode"
+  },
+  "input": {
+    "heading": "Original Client Request",
+    "immutableNote": "Original text is locked during review so source quotes and offsets stay exact.",
+    "placeholder": "Paste the client's email, chat message, or project brief here...",
+    "projectType": "Project type",
+    "sourceLanguage": "Request language",
+    "outputLanguage": "Output language",
+    "enhanceWithAi": "Enhance with AI (optional)",
+    "enhanceHint": "Off by default. Browser-based rules run locally with zero network calls.",
+    "analyse": "Analyse",
+    "reanalyse": "Re-analyse",
+    "editOriginal": "Edit request",
+    "clear": "Clear",
+    "saveProject": "Save project",
+    "emptyError": "Please paste a client request before running analysis.",
+    "tooLongError": "Request exceeds the 8,000-character limit. Shorten the text to continue."
+  },
+  "tabs": {
+    "review": "Review",
+    "brief": "Brief & Checklist",
+    "questions": "Questions",
+    "reply": "Client Messages",
+    "traceability": "Evidence & Sources"
+  },
+  "status": {
+    "confirmed": "Confirmed",
+    "unclear": "Unclear",
+    "missing": "Missing",
+    "suggested": "Suggested",
+    "verified": "Verified",
+    "needs_review": "Needs review",
+    "unverified": "Unverified",
+    "not_applicable": "Not applicable"
+  },
+  "clarity": {
+    "title": "Clarity Score",
+    "notEnough": "Not enough information to calculate",
+    "markNa": "Mark N/A",
+    "restore": "Restore"
+  },
+  "projects": {
+    "heading": "Projects",
+    "emptyTitle": "Your workspace is ready.",
+    "emptyBody": "Start by analysing your first client request. BriefReady will help you identify confirmed requirements, unclear decisions and missing information.",
+    "emptyCta": "Create Project Brief",
+    "signInPrompt": "Sign in to save projects securely to your private workspace. Temporary browser-first analysis works without an account.",
+    "searchPlaceholder": "Search saved projects..."
+  },
+  "privacy": {
+    "heading": "Settings & Privacy",
+    "localModeNote": "Temporary Analysis Mode: your pasted client text stays in browser memory, is analysed locally without network requests, and is never saved automatically.",
+    "savedModeNote": "Saved Project Mode: only when you explicitly confirm Save does BriefReady store the project, original source text, verified quotes, and traceability offsets under your authenticated UID."
+  }
+}

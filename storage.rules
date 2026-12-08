@@ -1,0 +1,26 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Owner-only profile avatar images (JPG, PNG, WebP <= 2 MB)
+    match /users/{userId}/{fileName} {
+      allow read: if request.auth != null
+        && request.auth.uid == userId;
+
+      allow write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && fileName.matches('^profile_avatar\\.(jpg|png|webp)$')
+        && (
+          request.resource == null || (
+            request.resource.size <= 2 * 1024 * 1024
+            && request.resource.contentType.matches('image/(jpeg|png|webp)')
+          )
+        );
+    }
+
+    // Default deny catch-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

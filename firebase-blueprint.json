@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and workspace preferences scoped strictly to the authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "ar"], "maxLength": 10 },
+        "timezone": { "type": "string", "maxLength": 80 },
+        "professionalRole": { "type": "string", "maxLength": 60 },
+        "defaultProjectType": {
+          "type": "string",
+          "enum": ["website", "mobile_app", "software", "design_branding", "video_content", "digital_marketing", "general"],
+          "maxLength": 32
+        },
+        "photoUrl": { "type": "string", "maxLength": 1024 },
+        "onboardingCompleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "preferredLanguage", "timezone", "professionalRole", "defaultProjectType", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Explicitly saved BriefReady project containing immutable original text, verified requirements, questions, scope changes, approval snapshots, and Clarity Score history.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "projectType": {
+          "type": "string",
+          "enum": ["website", "mobile_app", "software", "design_branding", "video_content", "digital_marketing", "general"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "awaiting_clarification", "ready_for_review", "scope_confirmed", "archived"],
+          "maxLength": 32
+        },
+        "sourceLanguage": { "type": "string", "maxLength": 16 },
+        "outputLanguage": { "type": "string", "enum": ["en", "hi", "ar"], "maxLength": 10 },
+        "originalText": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "requirements": { "type": "array" },
+        "questions": { "type": "array" },
+        "contradictions": { "type": "array" },
+        "naDecisions": { "type": "array" },
+        "clarityScore": { "type": "number" },
+        "clarityHistory": { "type": "array" },
+        "scopeChanges": { "type": "array" },
+        "approvalSnapshots": { "type": "array" },
+        "reviewRequests": { "type": "array" },
+        "manualBriefOverrides": { "type": "object" },
+        "deliverableChecks": { "type": "object" },
+        "aiUsed": { "type": "boolean" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "projectType",
+        "status",
+        "sourceLanguage",
+        "outputLanguage",
+        "originalText",
+        "requirements",
+        "questions",
+        "contradictions",
+        "naDecisions",
+        "clarityHistory",
+        "manualBriefOverrides",
+        "deliverableChecks",
+        "aiUsed",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditEvent": {
+      "title": "AuditEvent",
+      "description": "Immutable decision and change tracking record under a saved project.",
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 80 },
+        "field": { "type": "string", "maxLength": 80 },
+        "previousValue": { "type": "string", "maxLength": 500 },
+        "newValue": { "type": "string", "maxLength": 500 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "actorType": { "type": "string", "enum": ["user", "client", "system", "ai_assistant"], "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 320 },
+        "relatedRequirementId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["projectId", "ownerUid", "action", "field", "previousValue", "newValue", "createdAt"]
+    },
+    "ReviewLink": {
+      "title": "ReviewLink",
+      "description": "Token-hashed read-only client approval snapshot with expiration, revocation, and single-response terminal locking.",
+      "type": "object",
+      "properties": {
+        "tokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "status": { "type": "string", "enum": ["awaiting_client_review", "approved", "changes_requested", "revoked"], "maxLength": 32 },
+        "revoked": { "type": "boolean" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "respondedAt": { "type": "string", "format": "date-time" },
+        "clientName": { "type": "string", "maxLength": 120 },
+        "clientFeedback": { "type": "string", "maxLength": 2000 },
+        "snapshot": { "type": "object" }
+      },
+      "required": ["tokenHash", "ownerUid", "projectId", "requestId", "version", "status", "revoked", "expiresAt", "createdAt", "snapshot"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile and preferences document (owner-only read/write, PII isolated)."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Explicitly saved BriefReady project scoped strictly to ownerUid."
+    },
+    "/projects/{projectId}/history/{eventId}": {
+      "schema": { "$ref": "#/entities/AuditEvent" },
+      "description": "Immutable requirement and brief decision/audit log scoped to parent project owner."
+    },
+    "/reviewLinks/{tokenHash}": {
+      "schema": { "$ref": "#/entities/ReviewLink" },
+      "description": "Token-hashed public client review snapshot with single-use approval transition and zero PII."
+    }
+  }
+}

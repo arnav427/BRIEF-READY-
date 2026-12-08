@@ -1,0 +1,481 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -----------------------------------------------------------------------
+    // Hardened Global Primitives
+    // -----------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTokenHash(id) {
+      return id is string && id.size() == 64 && id.matches('^[a-f0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProjectType(val) {
+      return val is string && val.size() <= 32 && val in [
+        'website',
+        'mobile_app',
+        'software',
+        'design_branding',
+        'video_content',
+        'digital_marketing',
+        'general'
+      ];
+    }
+
+    function isValidProjectStatus(val) {
+      return val is string && val.size() <= 32 && val in [
+        'draft',
+        'awaiting_clarification',
+        'ready_for_review',
+        'scope_confirmed',
+        'archived'
+      ];
+    }
+
+    function isValidUiLanguage(val) {
+      return val is string && val.size() <= 10 && val in ['en', 'hi', 'ar'];
+    }
+
+    function isValidAnalysisLanguage(val) {
+      return val is string && val.size() <= 16 && val in [
+        'en', 'hi', 'ar', 'es', 'fr', 'de', 'bn', 'ta', 'te', 'other'
+      ];
+    }
+
+    function isValidCoreDecisionList(listVal) {
+      return listVal is list
+        && listVal.size() <= 8
+        && listVal.hasOnly([
+          'scope',
+          'features',
+          'content_owner',
+          'deadline',
+          'budget',
+          'platform',
+          'integrations',
+          'acceptance'
+        ]);
+    }
+
+    function isValidReviewStatus(val) {
+      return val is string && val.size() <= 32 && val in [
+        'awaiting_client_review',
+        'approved',
+        'changes_requested',
+        'revoked'
+      ];
+    }
+
+    // -----------------------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap)
+    // -----------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'preferredLanguage',
+          'timezone',
+          'professionalRole',
+          'defaultProjectType',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'preferredLanguage',
+          'timezone',
+          'professionalRole',
+          'defaultProjectType',
+          'photoUrl',
+          'onboardingCompleted',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && isValidUiLanguage(data.preferredLanguage)
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.professionalRole is string && data.professionalRole.size() >= 1 && data.professionalRole.size() <= 60
+        && isValidProjectType(data.defaultProjectType)
+        && (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 1024 && data.photoUrl.matches('^https://.*')))
+        && data.onboardingCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'title',
+          'projectType',
+          'status',
+          'sourceLanguage',
+          'outputLanguage',
+          'originalText',
+          'requirements',
+          'questions',
+          'contradictions',
+          'naDecisions',
+          'clarityScore',
+          'clarityHistory',
+          'manualBriefOverrides',
+          'deliverableChecks',
+          'aiUsed',
+          'version',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'title',
+          'projectType',
+          'status',
+          'sourceLanguage',
+          'outputLanguage',
+          'originalText',
+          'requirements',
+          'questions',
+          'contradictions',
+          'naDecisions',
+          'clarityScore',
+          'clarityHistory',
+          'scopeChanges',
+          'approvalSnapshots',
+          'reviewRequests',
+          'manualBriefOverrides',
+          'deliverableChecks',
+          'aiUsed',
+          'version',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidProjectType(data.projectType)
+        && isValidProjectStatus(data.status)
+        && isValidAnalysisLanguage(data.sourceLanguage)
+        && isValidUiLanguage(data.outputLanguage)
+        && data.originalText is string && data.originalText.size() >= 1 && data.originalText.size() <= 8000
+        && data.requirements is list && data.requirements.size() <= 120
+        && (data.requirements.size() == 0 || data.requirements[0] is map)
+        && data.questions is list && data.questions.size() <= 120
+        && (data.questions.size() == 0 || data.questions[0] is map)
+        && data.contradictions is list && data.contradictions.size() <= 30
+        && (data.contradictions.size() == 0 || data.contradictions[0] is map)
+        && isValidCoreDecisionList(data.naDecisions)
+        && (data.clarityScore == null || (data.clarityScore is number && data.clarityScore >= 0 && data.clarityScore <= 100))
+        && data.clarityHistory is list && data.clarityHistory.size() <= 30
+        && (data.clarityHistory.size() == 0 || data.clarityHistory[0] is map)
+        && (!('scopeChanges' in data) || (data.scopeChanges is list && data.scopeChanges.size() <= 80 && (data.scopeChanges.size() == 0 || data.scopeChanges[0] is map)))
+        && (!('approvalSnapshots' in data) || (data.approvalSnapshots is list && data.approvalSnapshots.size() <= 25 && (data.approvalSnapshots.size() == 0 || data.approvalSnapshots[0] is map)))
+        && (!('reviewRequests' in data) || (data.reviewRequests is list && data.reviewRequests.size() <= 25 && (data.reviewRequests.size() == 0 || data.reviewRequests[0] is map)))
+        && data.manualBriefOverrides is map && data.manualBriefOverrides.keys().size() <= 15
+        && data.deliverableChecks is map && data.deliverableChecks.keys().size() <= 120
+        && data.aiUsed is bool
+        && data.version is number && data.version >= 1 && data.version <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditEvent(data, projectId) {
+      return data.keys().hasAll([
+          'projectId',
+          'ownerUid',
+          'action',
+          'field',
+          'previousValue',
+          'newValue',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId',
+          'ownerUid',
+          'action',
+          'field',
+          'previousValue',
+          'newValue',
+          'eventType',
+          'actorType',
+          'description',
+          'relatedRequirementId',
+          'createdAt'
+        ])
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.field is string && data.field.size() >= 1 && data.field.size() <= 80
+        && data.previousValue is string && data.previousValue.size() <= 500
+        && data.newValue is string && data.newValue.size() <= 500
+        && (!('eventType' in data) || (data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 64))
+        && (!('actorType' in data) || (data.actorType is string && data.actorType.size() <= 32 && data.actorType in ['user', 'client', 'system', 'ai_assistant']))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 320))
+        && (!('relatedRequirementId' in data) || data.relatedRequirementId == null || (data.relatedRequirementId is string && data.relatedRequirementId.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReviewLink(data, tokenHash) {
+      return data.keys().hasAll([
+          'tokenHash',
+          'ownerUid',
+          'projectId',
+          'requestId',
+          'version',
+          'status',
+          'revoked',
+          'expiresAt',
+          'createdAt',
+          'snapshot'
+        ])
+        && data.keys().hasOnly([
+          'tokenHash',
+          'ownerUid',
+          'projectId',
+          'requestId',
+          'version',
+          'status',
+          'revoked',
+          'expiresAt',
+          'createdAt',
+          'revokedAt',
+          'respondedAt',
+          'clientName',
+          'clientFeedback',
+          'snapshot'
+        ])
+        && data.tokenHash is string && data.tokenHash == tokenHash && isValidTokenHash(data.tokenHash)
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.projectId is string && isValidId(data.projectId)
+        && data.requestId is string && isValidId(data.requestId)
+        && data.version is number && data.version >= 1 && data.version <= 10000
+        && isValidReviewStatus(data.status)
+        && data.revoked is bool
+        && data.expiresAt is timestamp
+        && data.createdAt is timestamp
+        && (!('revokedAt' in data) || data.revokedAt == null || data.revokedAt is timestamp)
+        && (!('respondedAt' in data) || data.respondedAt == null || data.respondedAt is timestamp)
+        && (!('clientName' in data) || data.clientName == null || (data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 120))
+        && (!('clientFeedback' in data) || data.clientFeedback == null || (data.clientFeedback is string && data.clientFeedback.size() <= 2000))
+        && data.snapshot is map && data.snapshot.keys().size() >= 1 && data.snapshot.keys().size() <= 25;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection: /users/{userId} (PII Isolation — owner-only)
+    // -----------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'preferredLanguage',
+          'timezone',
+          'professionalRole',
+          'defaultProjectType',
+          'photoUrl',
+          'onboardingCompleted',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection: /projects/{projectId} (Strict ownerUid isolation)
+    // -----------------------------------------------------------------------
+    match /projects/{projectId} {
+      allow get: if isSignedIn()
+        && isValidId(projectId)
+        && existing().ownerUid == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().originalText == existing().originalText
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Rename or change status (including archive/restore)
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'updatedAt'])
+          ||
+          // Action 2: Full project brief, scope drift, approval snapshots & requirements revision save
+          (
+            existing().status != 'archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'projectType',
+              'status',
+              'sourceLanguage',
+              'outputLanguage',
+              'requirements',
+              'questions',
+              'contradictions',
+              'naDecisions',
+              'clarityScore',
+              'clarityHistory',
+              'scopeChanges',
+              'approvalSnapshots',
+              'reviewRequests',
+              'manualBriefOverrides',
+              'deliverableChecks',
+              'aiUsed',
+              'version',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidId(projectId)
+        && existing().ownerUid == request.auth.uid;
+
+      // ---------------------------------------------------------------------
+      // Subcollection: /projects/{projectId}/history/{eventId}
+      // ---------------------------------------------------------------------
+      match /history/{eventId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(eventId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(eventId)
+          && isValidAuditEvent(incoming(), projectId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(eventId)
+          && existing().ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Collection: /reviewLinks/{tokenHash} (Token-hashed public review links)
+    // -----------------------------------------------------------------------
+    match /reviewLinks/{tokenHash} {
+      allow get: if isValidTokenHash(tokenHash) && (
+        (isSignedIn() && existing().ownerUid == request.auth.uid) ||
+        (existing().revoked == false && existing().expiresAt > request.time)
+      );
+
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidTokenHash(tokenHash)
+        && isValidReviewLink(incoming(), tokenHash)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().revoked == false
+        && incoming().status == 'awaiting_client_review'
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerUid == request.auth.uid;
+
+      allow update: if isValidTokenHash(tokenHash)
+        && isValidReviewLink(incoming(), tokenHash)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().projectId == existing().projectId
+        && incoming().requestId == existing().requestId
+        && incoming().version == existing().version
+        && incoming().tokenHash == existing().tokenHash
+        && incoming().expiresAt == existing().expiresAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().snapshot == existing().snapshot
+        && (
+          // Action 1: Owner revokes review link
+          (
+            isVerifiedUser()
+            && existing().ownerUid == request.auth.uid
+            && incoming().revoked == true
+            && incoming().status == 'revoked'
+            && incoming().revokedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['revoked', 'revokedAt', 'status'])
+          )
+          ||
+          // Action 2: Client submits one-time review decision (server-enforced timestamp)
+          (
+            existing().revoked == false
+            && existing().respondedAt == null
+            && existing().expiresAt > request.time
+            && existing().status == 'awaiting_client_review'
+            && incoming().revoked == false
+            && incoming().status in ['approved', 'changes_requested']
+            && incoming().clientName is string
+            && incoming().clientName.size() >= 1
+            && incoming().clientName.size() <= 120
+            && incoming().respondedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'clientName', 'clientFeedback'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidTokenHash(tokenHash)
+        && existing().ownerUid == request.auth.uid;
+    }
+  }
+}

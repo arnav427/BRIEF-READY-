@@ -1,0 +1,80 @@
+{
+  "version": "1.0.0",
+  "projectCategory": "general",
+  "applicableDecisions": ["scope", "content_owner", "deadline", "budget", "acceptance"],
+  "items": [
+    {
+      "id": "gen.objective_scope",
+      "projectCategory": "general",
+      "parentCategory": "scope",
+      "applicability": "required",
+      "label": "Core objective and concrete deliverables",
+      "category": "deliverable",
+      "resolutionState": "unresolved",
+      "questionTemplate": "What specific final deliverables should be handed over, and what is the primary goal of this project?",
+      "why": "Explicit deliverables establish the boundaries of what is included in the quote.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 2, "cost": 2, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["deliverable", "deliverables", "report", "website", "app", "logo", "video", "brochure", "document"]
+    },
+    {
+      "id": "gen.responsibilities",
+      "projectCategory": "general",
+      "parentCategory": "content_owner",
+      "applicability": "required",
+      "label": "Client inputs and responsibilities",
+      "category": "responsibility",
+      "resolutionState": "unresolved",
+      "questionTemplate": "Which materials, files, or approvals will your side provide before work starts?",
+      "why": "Clarifying dependencies prevents work from stalling mid-project.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 1, "cost": 0, "delivery": 2, "technical": 0 },
+      "satisfiedBy": ["i will provide", "i'll send", "we will supply", "content", "materials", "assets", "photos"]
+    },
+    {
+      "id": "gen.deadline",
+      "projectCategory": "general",
+      "parentCategory": "deadline",
+      "applicability": "required",
+      "label": "Target deadline",
+      "category": "deadline",
+      "resolutionState": "unresolved",
+      "questionTemplate": "What is your exact target delivery date or milestone schedule?",
+      "why": "A specific date is needed to verify availability and plan review rounds.",
+      "expectedAnswer": "date",
+      "impact": { "scope": 1, "cost": 1, "delivery": 2, "technical": 1 },
+      "satisfiedBy": ["deadline", "by", "weeks", "month"],
+      "satisfiedCategories": ["deadline"]
+    },
+    {
+      "id": "gen.budget",
+      "projectCategory": "general",
+      "parentCategory": "budget",
+      "applicability": "required",
+      "label": "Budget range",
+      "category": "budget",
+      "resolutionState": "unresolved",
+      "questionTemplate": "What budget range are you working within for this engagement?",
+      "why": "Budget range ensures the proposed approach matches your expectations.",
+      "expectedAnswer": "number",
+      "impact": { "scope": 2, "cost": 2, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["budget", "$", "₹", "€", "£"],
+      "satisfiedCategories": ["budget"]
+    },
+    {
+      "id": "gen.acceptance",
+      "projectCategory": "general",
+      "parentCategory": "acceptance",
+      "applicability": "required",
+      "label": "Acceptance criteria and revision rounds",
+      "category": "acceptance",
+      "resolutionState": "unresolved",
+      "questionTemplate": "How many revision rounds should be included and what criteria confirm final completion?",
+      "why": "Agreed acceptance criteria protect both sides at final delivery.",
+      "expectedAnswer": "free_text",
+      "impact": { "scope": 2, "cost": 2, "delivery": 1, "technical": 0 },
+      "satisfiedBy": ["acceptance", "sign-off", "revision", "revisions", "criteria"],
+      "satisfiedCategories": ["acceptance", "revision"]
+    }
+  ]
+}
