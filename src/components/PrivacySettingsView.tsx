@@ -25,11 +25,13 @@ import {
 import { AI_CONFIG } from '../config/ai';
 import {
   PROJECT_TYPE_LABELS,
+  type AnalysisState,
+  type PortableProjectData,
   type ProjectType,
   type SavedProject,
   type SupportedUiLanguage,
   type UserProfile,
-} from '../engine';
+} from '../engine/core';
 import {
   clearLocalAvatarFallback,
   removeProfilePhotoFromAccount,
@@ -37,9 +39,16 @@ import {
   uploadProfilePhotoToStorage,
   validateAvatarFile,
 } from '../firebase/projectStore';
+import type { SidebarThemeMode } from '../config/navigation';
 import { type Dictionary, UI_LANGUAGE_OPTIONS } from '../i18n';
 import type { PrivacyAnchorSection } from './AppShell';
 import { UserAvatar } from './BrandMark';
+import {
+  downloadPortableProjectFile,
+  PortabilityButtonsRow,
+  ProjectImportModal,
+} from './ProjectPortabilityControls';
+import { TrustSelfTestPanel } from './TrustSelfTestPanel';
 import {
   Button,
   Card,
@@ -59,14 +68,19 @@ interface PrivacySettingsViewProps {
   profile: UserProfile | null;
   avatarUrl: string | null;
   projects: SavedProject[];
+  activeAnalysis?: AnalysisState | null;
+  activeProjectTitle?: string;
   themeMode: ThemeMode;
   onThemeModeChange: (mode: ThemeMode) => void;
+  sidebarTheme?: SidebarThemeMode;
+  onSidebarThemeChange?: (theme: SidebarThemeMode) => void;
   uiLanguage: SupportedUiLanguage;
   onUiLanguageChange: (lang: SupportedUiLanguage) => void;
   anchorRequest?: { section: PrivacyAnchorSection; nonce: number } | null;
   onAvatarUpdated: (nextUrl: string | null) => void;
   onSaveProfile: (updated: Omit<UserProfile, 'createdAt' | 'updatedAt'>) => Promise<void>;
   onExportPersonalData: () => Promise<void>;
+  onImportProject?: (project: PortableProjectData) => Promise<void> | void;
   onDeleteAllProjects: () => Promise<void>;
   onDeleteAccount: () => Promise<void>;
   onSignInClick: () => void;
@@ -95,14 +109,19 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   profile,
   avatarUrl,
   projects,
+  activeAnalysis = null,
+  activeProjectTitle = '',
   themeMode,
   onThemeModeChange,
+  sidebarTheme = 'dark',
+  onSidebarThemeChange,
   uiLanguage,
   onUiLanguageChange,
   anchorRequest,
   onAvatarUpdated,
   onSaveProfile,
   onExportPersonalData,
+  onImportProject,
   onDeleteAllProjects,
   onDeleteAccount,
   onSignInClick,
@@ -140,6 +159,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   const [pwBusy, setPwBusy] = useState(false);
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [pwError, setPwError] = useState<string | null>(null);
+  const [importProjectModalOpen, setImportProjectModalOpen] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -216,7 +236,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
       const downloadUrl = await uploadProfilePhotoToStorage(user, pendingAvatarFile);
       await onSaveProfile({
         uid: user.uid,
-        displayName: displayName.trim() || user.displayName || 'BriefReady User',
+        displayName: (displayName.trim() || user.displayName || '').trim(),
         email: user.email || '',
         preferredLanguage: uiLanguage,
         timezone: timezone.trim() || 'UTC',
@@ -278,7 +298,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
       clearLocalAvatarFallback(user.uid);
       await onSaveProfile({
         uid: user.uid,
-        displayName: displayName.trim() || user.displayName || 'BriefReady User',
+        displayName: (displayName.trim() || user.displayName || '').trim(),
         email: user.email || '',
         preferredLanguage: uiLanguage,
         timezone: timezone.trim() || 'UTC',
@@ -308,7 +328,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
     setStatusMsg(null);
     setErrorMsg(null);
     try {
-      const cleanName = displayName.trim() || user.displayName || 'BriefReady User';
+      const cleanName = (displayName.trim() || user.displayName || '').trim();
       try {
         await updateProfile(user, { displayName: cleanName });
       } catch {
@@ -415,19 +435,34 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center gap-5 p-4 rounded-xl bg-[#F5F8FD] dark:bg-[#071A33]/75 border border-[#E2E8F0] dark:border-[#1E3A5F]">
           <UserAvatar
             photoUrl={pendingAvatarPreview || avatarUrl}
-            name={displayName || user?.displayName || 'BriefReady User'}
+            name={displayName || user?.displayName || ''}
             email={user?.email}
             size="xl"
           />
 
           <div className="flex-1 min-w-0 space-y-2">
             <div>
-              <div className="text-base font-bold text-[#10243A] dark:text-white truncate">
-                {user
-                  ? displayName || user.displayName || 'BriefReady User'
-                  : 'Temporary Guest Session'}
+              <div className="text-base font-bold text-[#10243A] dark:text-white truncate flex flex-wrap items-center gap-2">
+                {user ? (
+                  displayName || user.displayName ? (
+                    <span>{displayName || user.displayName}</span>
+                  ) : (
+                    <>
+                      <span>{user.email?.split('@')[0] || 'Account'}</span>
+                      <button
+                        type="button"
+                        onClick={() => document.getElementById('profile-name')?.focus()}
+                        className="text-xs font-semibold text-[#2563EB] dark:text-[#38BDF8] hover:underline"
+                      >
+                        Add your name
+                      </button>
+                    </>
+                  )
+                ) : (
+                  'Temporary Guest Session'
+                )}
               </div>
-              <div className="text-xs text-[#64748B] dark:text-slate-400 truncate">
+              <div className="text-xs text-[#475569] dark:text-slate-400 truncate">
                 {user?.email || 'No account signed in'} · {accountTypeLabel}
               </div>
             </div>
@@ -493,7 +528,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                   </Button>
                 )}
 
-                <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+                <span className="text-[11px] text-[#475569] dark:text-slate-400">
                   JPG, PNG, or WebP · Max 2 MB
                 </span>
               </div>
@@ -720,7 +755,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                     className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                       themeMode === opt.id
                         ? 'bg-[#2563EB] text-white shadow-xs'
-                        : 'text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white'
+                        : 'text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -753,13 +788,48 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           </div>
         </div>
 
+        {onSidebarThemeChange && (
+          <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-[#10243A] dark:text-white">
+                Sidebar Style
+              </div>
+              <p className="text-[11px] text-[#475569] dark:text-slate-300">
+                Choose a deep navy sidebar (default) or a high-contrast light sidebar.
+              </p>
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-[#F5F8FD] dark:bg-[#071A33] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-xl">
+              {(
+                [
+                  { id: 'dark', label: 'Dark Navy' },
+                  { id: 'light', label: 'Light' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onSidebarThemeChange(opt.id)}
+                  aria-pressed={sidebarTheme === opt.id}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                    sidebarTheme === opt.id
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {onReplayIntro && (
           <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                 Product Introduction
               </div>
-              <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+              <p className="text-[11px] text-[#475569] dark:text-slate-400">
                 Revisit the animated BriefReady launch walkthrough and 8-step scope story anytime.
               </p>
             </div>
@@ -841,7 +911,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                 </Button>
               </form>
             ) : (
-              <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+              <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
                 This session is authenticated with Google Sign-In. Password and multi-factor
                 security are managed directly through your Google Account.
               </p>
@@ -849,7 +919,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           </div>
         )}
 
-        <div className="space-y-3 text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <div className="space-y-3 text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           <div className="p-4 rounded-xl bg-[#F5F8FD] dark:bg-[#071A33]/75 border border-[#E2E8F0] dark:border-[#1E3A5F] space-y-2.5">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#10243A] dark:text-white">
               What is stored and who can see it
@@ -887,6 +957,38 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           <p>{dict.privacy.savedModeNote}</p>
         </div>
 
+        <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-[#10243A] dark:text-white">
+              Project Portability (JSON)
+            </div>
+            <div className="text-[11px] text-[#475569] dark:text-slate-300">
+              Download your active project or import a validated BriefReady export file (max 2 MB).
+            </div>
+          </div>
+          <PortabilityButtonsRow
+            canDownloadCurrent={Boolean(activeAnalysis) || projects.length > 0}
+            onDownloadCurrent={() => {
+              if (activeAnalysis) {
+                downloadPortableProjectFile({
+                  title:
+                    activeProjectTitle ||
+                    `${PROJECT_TYPE_LABELS[activeAnalysis.projectType]} Brief`,
+                  status: 'draft',
+                  analysis: activeAnalysis,
+                });
+                setStatusMsg('Project JSON file downloaded (sensitive tokens stripped).');
+                return;
+              }
+              if (projects.length > 0) {
+                downloadPortableProjectFile(projects[0]);
+                setStatusMsg(`Downloaded “${projects[0].title}” as portable JSON.`);
+              }
+            }}
+            onOpenImport={() => setImportProjectModalOpen(true)}
+          />
+        </div>
+
         {user && (
           <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -894,7 +996,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                 <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                   Export all personal data (JSON)
                 </div>
-                <div className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
+                <div className="text-[11px] text-[#475569] dark:text-slate-400 tabular-nums">
                   Downloads your profile, {projects.length} saved project(s), and audit history.
                 </div>
               </div>
@@ -925,7 +1027,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                 <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                   Delete all saved projects
                 </div>
-                <div className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
+                <div className="text-[11px] text-[#475569] dark:text-slate-400 tabular-nums">
                   Recursively deletes all {projects.length} saved project(s) and their audit logs.
                 </div>
               </div>
@@ -946,7 +1048,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                 <div className="text-xs font-semibold text-rose-700 dark:text-rose-400">
                   Delete account and all associated data
                 </div>
-                <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                <div className="text-[11px] text-[#475569] dark:text-slate-400">
                   Permanently deletes your projects, history subcollections, profile document, and
                   Firebase Auth account.
                 </div>
@@ -963,6 +1065,15 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
             </div>
           </div>
         )}
+      </Card>
+
+      {/* SECTION 4: ENGINE TRUST SELF-TEST */}
+      <Card id="settings-section-selftest" className="space-y-3">
+        <SectionHeader
+          title="Verification Self-Test Suite"
+          subtitle="Run all deterministic extraction, quote-verification, Hindi/Hinglish, and edge-case checks live in your browser."
+        />
+        <TrustSelfTestPanel />
       </Card>
 
       {/* Confirm Delete All Projects Modal */}
@@ -997,7 +1108,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           </>
         }
       >
-        <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           This permanently deletes every saved project and audit history event in your account.
           This cannot be undone.
         </p>
@@ -1042,12 +1153,23 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           </>
         }
       >
-        <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           All saved projects, audit logs, and your profile will be wiped from Cloud Firestore, and
           your authentication account will be removed. If Firebase requires recent login, sign out
           and back in before retrying.
         </p>
       </Modal>
+
+      <ProjectImportModal
+        open={importProjectModalOpen}
+        onClose={() => setImportProjectModalOpen(false)}
+        onConfirmImport={async (imported) => {
+          if (onImportProject) {
+            await onImportProject(imported);
+            setStatusMsg(`Imported “${imported.title}” into your workspace.`);
+          }
+        }}
+      />
     </div>
   );
 };

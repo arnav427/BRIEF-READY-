@@ -239,6 +239,7 @@ export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBacke
   const restUrl = process.env.RATE_LIMIT_REDIS_REST_URL?.trim();
   const restToken = process.env.RATE_LIMIT_REDIS_REST_TOKEN?.trim();
   if (!restUrl || !restToken) return undefined;
+  if (!/^https?:\/\/\S+$/i.test(restUrl)) return undefined;
 
   const baseUrl = restUrl.replace(/\/+$/, '');
 
@@ -250,11 +251,19 @@ export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBacke
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(commands),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) {
       throw new Error(`REDIS_REST_${res.status}`);
     }
-    return (await res.json()) as Array<{ result?: number; error?: string }>;
+    const payload = (await res.json()) as Array<{ result?: unknown; error?: string }>;
+    if (!Array.isArray(payload) || payload.length < commands.length) {
+      throw new Error('REDIS_PIPELINE_INVALID_RESPONSE');
+    }
+    if (payload.some((entry) => entry && typeof entry.error === 'string' && entry.error.length > 0)) {
+      throw new Error('REDIS_PIPELINE_COMMAND_ERROR');
+    }
+    return payload;
   };
 
   return {

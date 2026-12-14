@@ -1,4 +1,4 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
 import { AI_CONFIG } from '../config/ai.ts';
 import {
@@ -6,6 +6,12 @@ import {
   type VerifiedScopeDriftAiOutput,
 } from '../engine/scopeDriftSchema.ts';
 import type { Requirement } from '../engine/types.ts';
+import {
+  AiAttemptError,
+  AiRetryExhaustedError,
+  executeWithGeminiResilience,
+  type AiRetryOptions,
+} from './aiRetry.ts';
 import { TransactionalRateLimiter } from './rateLimiter.ts';
 
 const ScopeDriftRequestSchema = z
@@ -46,6 +52,7 @@ export interface ScopeDriftAiProvider {
     baselineListText: string;
     newMessage: string;
     timeoutMs: number;
+    signal?: AbortSignal;
   }): Promise<string>;
 }
 
@@ -88,15 +95,20 @@ Compare a NEW client message against an existing APPROVED / BASELINE project sco
 Rules:
 1. Every item you output MUST include "new_quote" copied VERBATIM from the NEW client message.
 2. Never invent prices, dollar figures, hours, or day counts not explicitly present in the client's words.
-3. Classify conservatively: if ambiguous, use "unclear_change". If it matches an existing item, use "existing" or "already_included". If it alters or conflicts with a baseline item, use "modified" or "contradictory".
-4. Never claim a change is approved — your output is advisory only.`;
+3. Classify conservatively: if ambiguous, approximate, or conditional, use "unclear_change". If it matches an existing item, use "existing" or "already_included". If it alters or conflicts with a baseline item, use "modified" or "contradictory".
+4. If the new client message is unrelated chatter or gibberish with no project scope changes, return {"changes": []}.
+5. Never claim a change is approved — your output is advisory only.`;
 
 export function createScopeDriftGeminiProvider(apiKey: string | undefined): ScopeDriftAiProvider {
   return {
-    async compareScope({ baselineListText, newMessage, timeoutMs }) {
+    async compareScope({ baselineListText, newMessage, timeoutMs, signal }) {
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
         throw new Error('GEMINI_NOT_CONFIGURED');
       }
+      if (signal?.aborted) {
+        throw new AiAttemptError('AI_CANCELLED', 'Cancelled', false);
+      }
+
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: {
@@ -117,27 +129,47 @@ export function createScopeDriftGeminiProvider(apiKey: string | undefined): Scop
       ].join('\n');
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let timedOut = false;
+      const onCallerAbort = () => controller.abort();
+      signal?.addEventListener('abort', onCallerAbort, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+
       try {
         const callPromise = ai.models.generateContent({
           model: AI_CONFIG.model,
           contents: prompt,
           config: {
+            abortSignal: controller.signal,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             systemInstruction: SCOPE_DRIFT_SYSTEM_INSTRUCTION,
             responseMimeType: 'application/json',
             responseSchema: SCOPE_DRIFT_GEMINI_SCHEMA,
             maxOutputTokens: AI_CONFIG.maxOutputTokens,
           },
         });
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          controller.signal.addEventListener('abort', () => reject(new Error('AI_TIMEOUT')));
+        const abortPromise = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              if (signal?.aborted && !timedOut) {
+                reject(new AiAttemptError('AI_CANCELLED', 'Cancelled', false));
+              } else {
+                reject(new Error('AI_TIMEOUT'));
+              }
+            },
+            { once: true }
+          );
         });
-        const response = await Promise.race([callPromise, timeoutPromise]);
+        const response = await Promise.race([callPromise, abortPromise]);
         const rawText = response.text;
         if (!rawText || !rawText.trim()) throw new Error('AI_EMPTY_RESPONSE');
         return rawText;
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onCallerAbort);
       }
     },
   };
@@ -147,8 +179,19 @@ export interface ScopeDriftHttpResult {
   status: number;
   headers?: Record<string, string>;
   body:
-    | { ok: true; data: VerifiedScopeDriftAiOutput; rateLimitRemaining: number }
-    | { ok: false; code: string; message: string; nextStep: string };
+    | {
+        ok: true;
+        data: VerifiedScopeDriftAiOutput;
+        rateLimitRemaining: number;
+        meta?: { attempts: number; retriedCount: number };
+      }
+    | {
+        ok: false;
+        code: string;
+        message: string;
+        nextStep: string;
+        meta?: { attempts: number; retriedCount: number };
+      };
 }
 
 export async function handleScopeDriftAssistRequest(params: {
@@ -157,6 +200,9 @@ export async function handleScopeDriftAssistRequest(params: {
   rateLimiter: TransactionalRateLimiter;
   provider: ScopeDriftAiProvider;
   timeoutMs?: number;
+  overallTimeoutMs?: number;
+  signal?: AbortSignal;
+  retryOptions?: AiRetryOptions;
   globalDailyMaxRequests?: number;
 }): Promise<ScopeDriftHttpResult> {
   const {
@@ -165,6 +211,9 @@ export async function handleScopeDriftAssistRequest(params: {
     rateLimiter,
     provider,
     timeoutMs = AI_CONFIG.requestTimeoutMs,
+    overallTimeoutMs = AI_CONFIG.overallTimeoutMs,
+    signal,
+    retryOptions,
     globalDailyMaxRequests = AI_CONFIG.globalDailyMaxRequests,
   } = params;
   const parsed = ScopeDriftRequestSchema.safeParse(rawBody);
@@ -215,71 +264,96 @@ export async function handleScopeDriftAssistRequest(params: {
     .map((r, i) => `${i + 1}. [${r.category}] ${r.description}${r.quote ? ` (quote: "${r.quote}")` : ''}`)
     .join('\n') || '(No baseline items confirmed yet)';
 
+  const baselineReqsForMatch = parsed.data.baselineRequirements.map(
+    (r) =>
+      ({
+        id: r.id,
+        description: r.description,
+        category: r.category,
+        quote: r.quote ?? null,
+        classification: 'confirmed',
+        start: null,
+        end: null,
+        verification: 'verified',
+        userApproved: true,
+        source: 'user',
+      }) as Requirement
+  );
+
   try {
-    const raw = await provider.compareScope({
-      baselineListText: baselineText,
-      newMessage: parsed.data.newMessage,
-      timeoutMs,
+    const resilientResult = await executeWithGeminiResilience<VerifiedScopeDriftAiOutput>({
+      context: 'scope_drift',
+      options: {
+        requestTimeoutMs: timeoutMs,
+        overallTimeoutMs,
+        signal,
+        ...retryOptions,
+      },
+      runAttempt: async ({ attemptTimeoutMs, signal: attemptSignal }) => {
+        const raw = await provider.compareScope({
+          baselineListText: baselineText,
+          newMessage: parsed.data.newMessage,
+          timeoutMs: attemptTimeoutMs,
+          signal: attemptSignal,
+        });
+        let json: unknown;
+        try {
+          json = JSON.parse(raw);
+        } catch {
+          throw new AiAttemptError(
+            'INVALID_AI_JSON',
+            'The AI provider returned malformed JSON for scope drift comparison.',
+            true
+          );
+        }
+        const verified = validateAndVerifyScopeDriftAiResponse(
+          json,
+          parsed.data.newMessage,
+          baselineReqsForMatch
+        );
+        if (!verified.ok) {
+          throw new AiAttemptError('AI_SCHEMA_REJECTED', verified.error, true);
+        }
+        return verified.data;
+      },
     });
-    const json = JSON.parse(raw);
-    const baselineReqsForMatch = parsed.data.baselineRequirements.map(
-      (r) =>
-        ({
-          id: r.id,
-          description: r.description,
-          category: r.category,
-          quote: r.quote ?? null,
-          classification: 'confirmed',
-          start: null,
-          end: null,
-          verification: 'verified',
-          userApproved: true,
-          source: 'user',
-        }) as Requirement
-    );
-    const verified = validateAndVerifyScopeDriftAiResponse(
-      json,
-      parsed.data.newMessage,
-      baselineReqsForMatch
-    );
-    if (!verified.ok) {
-      return {
-        status: 502,
-        body: {
-          ok: false,
-          code: 'AI_SCHEMA_REJECTED',
-          message: verified.error,
-          nextStep: 'Local deterministic scope drift results remain active.',
-        },
-      };
-    }
+
     return {
       status: 200,
       body: {
         ok: true,
-        data: verified.data,
+        data: resilientResult.value,
         rateLimitRemaining: limit.remaining,
+        meta: {
+          attempts: resilientResult.attempts,
+          retriedCount: resilientResult.retriedCount,
+        },
       },
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unknown error';
-    if (msg === 'GEMINI_NOT_CONFIGURED') {
+    if (err instanceof AiRetryExhaustedError) {
       return {
-        status: 503,
+        status: err.status,
+        headers: err.code === 'PROVIDER_QUOTA_EXCEEDED' ? { 'Retry-After': '60' } : undefined,
         body: {
           ok: false,
-          code: 'GEMINI_NOT_CONFIGURED',
-          message: 'Gemini API is not configured on the server.',
-          nextStep: 'Local deterministic scope comparison is already complete.',
+          code: err.code,
+          message: err.message,
+          nextStep: err.nextStep,
+          meta: {
+            attempts: err.attempts,
+            retriedCount: err.retriedCount,
+          },
         },
       };
     }
+
     return {
       status: 502,
       body: {
         ok: false,
         code: 'AI_PROVIDER_ERROR',
-        message: 'Optional AI scope drift comparison could not be completed.',
+        message: 'Optional AI scope drift comparison could not be completed. Deterministic results are preserved.',
         nextStep: 'Continue reviewing your deterministic scope drift findings.',
       },
     };

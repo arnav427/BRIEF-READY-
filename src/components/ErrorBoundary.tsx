@@ -46,7 +46,7 @@ export class ErrorBoundary extends React.Component<
             <h1 className="text-lg font-bold text-[#14243A] dark:text-white">
               Something went wrong
             </h1>
-            <p className="text-sm text-[#64748B] dark:text-slate-300 leading-relaxed">
+            <p className="text-sm text-[#475569] dark:text-slate-300 leading-relaxed">
               {this.state.message}
             </p>
             <button

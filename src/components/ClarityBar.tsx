@@ -6,7 +6,7 @@ import {
   type ClarityScoreResult,
   type ClaritySnapshot,
   type CoreDecision,
-} from '../engine';
+} from '../engine/core';
 import type { Dictionary } from '../i18n';
 
 interface ClarityBarProps {
@@ -14,6 +14,7 @@ interface ClarityBarProps {
   clarity: ClarityScoreResult;
   history: ClaritySnapshot[];
   onToggleNa: (decision: CoreDecision) => void;
+  onViewUnsettled?: () => void;
   defaultExpanded?: boolean;
 }
 
@@ -25,13 +26,16 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
   clarity,
   history,
   onToggleNa,
+  onViewUnsettled,
   defaultExpanded = false,
 }) => {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const assumptionsAvoided =
+    clarity.assumptionsAvoided ?? Math.max(0, clarity.applicableCount - clarity.settledCount);
 
   const scoreColor =
     clarity.score === null
-      ? 'text-[#64748B] dark:text-slate-300'
+      ? 'text-[#475569] dark:text-slate-300'
       : clarity.score >= 80
         ? 'text-emerald-600 dark:text-emerald-400'
         : clarity.score >= 45
@@ -60,7 +64,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
     <div className="bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-2xl p-4 sm:p-5 space-y-3 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-3 min-w-0">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-300">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300">
             <ShieldCheck className="w-4 h-4 text-[#2563EB] dark:text-[#22D3EE]" />
             <span>{dict.clarity.title}</span>
           </span>
@@ -73,7 +77,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
               {dict.clarity.notEnough || 'Not enough information to calculate'}
             </span>
           )}
-          <span className="text-xs text-[#64748B] dark:text-slate-400 tabular-nums">
+          <span className="text-xs text-[#475569] dark:text-slate-400 tabular-nums">
             {clarity.score !== null
               ? `${clarity.settledCount} of ${clarity.applicableCount} applicable settled`
               : `${clarity.notApplicableCount} marked N/A`}
@@ -101,16 +105,53 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
         />
       </div>
 
+      {clarity.score === null && clarity.applicableCount === 0 && clarity.message && (
+        <div
+          role="status"
+          className="px-3 py-2 rounded-xl border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200"
+        >
+          {clarity.message}
+        </div>
+      )}
+
+      {clarity.applicableCount > 0 && (
+        <div
+          data-testid="assumptions-avoided-banner"
+          className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#10243A] dark:text-slate-200"
+        >
+          <span>
+            <strong className="font-semibold tabular-nums">{assumptionsAvoided}</strong>{' '}
+            {assumptionsAvoided === 1 ? 'decision' : 'decisions'} the client has not settled, which
+            you would otherwise have guessed
+          </span>
+          {assumptionsAvoided > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (onViewUnsettled) {
+                  onViewUnsettled();
+                } else {
+                  setExpanded(true);
+                }
+              }}
+              className="text-xs font-semibold text-[#2563EB] dark:text-[#22D3EE] hover:underline whitespace-nowrap"
+            >
+              Review unsettled decisions
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Always show explainer when score is null so user immediately understands why */}
       {clarity.score === null && !expanded && (
-        <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           {CLARITY_EXPLAINER}
         </p>
       )}
 
       {expanded && (
         <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E3A5F] space-y-3">
-          <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+          <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
             {CLARITY_EXPLAINER}
           </p>
 
@@ -140,7 +181,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
                           · {d.settled ? 'Settled' : 'Not settled'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                      <div className="text-[11px] text-[#475569] dark:text-slate-400">
                         {d.reason}
                       </div>
                     </div>
@@ -161,7 +202,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
           {/* Decisions marked Not applicable rendered separately */}
           {naDecisionsList.length > 0 && (
             <div className="space-y-1.5" data-testid="clarity-na-section">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B] dark:text-slate-400">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#475569] dark:text-slate-400">
                 Not applicable (excluded from score)
               </div>
               <div className="divide-y divide-[#E2E8F0] dark:divide-[#1E3A5F] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-xl overflow-hidden">
@@ -175,11 +216,11 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
                       <div className="min-w-0">
                         <div className="font-semibold text-[#10243A] dark:text-slate-200 flex items-center gap-2">
                           <span>{CORE_DECISION_LABELS[d.decision]}</span>
-                          <span className="px-1.5 py-0.5 text-[10px] font-bold rounded border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#64748B] dark:text-slate-300">
+                          <span className="px-1.5 py-0.5 text-[10px] font-bold rounded border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#475569] dark:text-slate-300">
                             N/A
                           </span>
                         </div>
-                        <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                        <div className="text-[11px] text-[#475569] dark:text-slate-400">
                           {d.reason}
                         </div>
                       </div>
@@ -200,7 +241,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
 
           {history.length > 1 && (
             <div className="space-y-1">
-              <div className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+              <div className="text-[11px] font-semibold text-[#475569] dark:text-slate-400">
                 Session Clarity Progress
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#10243A] dark:text-slate-300 tabular-nums">
@@ -209,7 +250,7 @@ export const ClarityBar: React.FC<ClarityBarProps> = ({
                     <strong className="text-[#2563EB] dark:text-[#22D3EE]">
                       {snap.score !== null ? `${snap.score}%` : 'N/A'}
                     </strong>{' '}
-                    <span className="text-[#64748B] dark:text-slate-400">({snap.note})</span>
+                    <span className="text-[#475569] dark:text-slate-400">({snap.note})</span>
                   </span>
                 ))}
               </div>

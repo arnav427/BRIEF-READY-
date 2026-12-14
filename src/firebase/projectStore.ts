@@ -7,6 +7,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -23,18 +24,27 @@ import {
 import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { AI_CONFIG } from '../config/ai';
 import { buildPublicReviewSnapshot } from '../engine/clientApproval';
+import { buildPublicChangeRequestSnapshot } from '../engine/scopeControl';
+import {
+  getItem as safeGetStorageItem,
+  removeItem as safeRemoveStorageItem,
+  setItem as safeSetStorageItem,
+} from '../utils/safeStorage';
 import type {
   AnalysisState,
   ApprovalSnapshot,
   ChangeLogEntry,
+  ChangeRequestRecord,
+  ConversationThread,
   ProjectDecisionEvent,
   ProjectStatus,
   ReviewApprovalStatus,
   ReviewRequestRecord,
   SavedProject,
+  ScopeVersion,
   UserProfile,
 } from '../engine/types';
-import { db, googleProvider, handleFirestoreError, OperationType, storage } from './firebase';
+import { auth, db, googleProvider, handleFirestoreError, OperationType, storage } from './firebase';
 
 function makeSafeId(prefix: string): string {
   const webCrypto = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
@@ -63,6 +73,31 @@ function toSafeEventDocId(candidateId: string | undefined): string {
 function timestampToIso(val: unknown): string {
   if (val instanceof Timestamp) {
     return val.toDate().toISOString();
+  }
+  if (
+    val !== null &&
+    typeof val === 'object' &&
+    'toDate' in val &&
+    typeof (val as { toDate?: unknown }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (
+    val !== null &&
+    typeof val === 'object' &&
+    'seconds' in val &&
+    typeof (val as { seconds?: unknown }).seconds === 'number'
+  ) {
+    const tsObj = val as { seconds: number; nanoseconds?: unknown };
+    const secs = tsObj.seconds;
+    const nanos = typeof tsObj.nanoseconds === 'number' ? tsObj.nanoseconds : 0;
+    return new Date(secs * 1000 + Math.floor(nanos / 1_000_000)).toISOString();
+  }
+  if (val instanceof Date) {
+    return val.toISOString();
+  }
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return new Date(val).toISOString();
   }
   if (typeof val === 'string') return val;
   return new Date().toISOString();
@@ -109,9 +144,25 @@ function sanitizeProjectPayload(params: {
     scopeChanges: (state.scopeChanges ?? []).slice(0, 80),
     approvalSnapshots: (state.approvalSnapshots ?? []).slice(-25),
     reviewRequests: (state.reviewRequests ?? []).slice(-25),
+    scopeVersions: (state.scopeVersions ?? []).slice(-25),
+    changeRequests: (state.changeRequests ?? []).slice(-40),
+    activeApprovedVersion: state.activeApprovedVersion ?? null,
+    conversationThread: state.conversationThread ?? null,
     manualBriefOverrides: state.manualBriefOverrides ?? {},
     deliverableChecks: state.deliverableChecks ?? {},
     aiUsed: Boolean(state.aiUsed),
+    lastAnalysisDurationMs:
+      typeof state.analysisDurationMs === 'number' &&
+      Number.isFinite(state.analysisDurationMs) &&
+      state.analysisDurationMs >= 0
+        ? Math.min(600_000, Math.round(state.analysisDurationMs * 10) / 10)
+        : null,
+    manualEstimateMinutes:
+      typeof state.manualEstimateMinutes === 'number' &&
+      Number.isFinite(state.manualEstimateMinutes) &&
+      state.manualEstimateMinutes >= 0
+        ? Math.min(100_000, Math.round(state.manualEstimateMinutes))
+        : null,
     version,
   });
 }
@@ -158,7 +209,7 @@ export async function saveUserProfile(
 
   const sanitized = {
     uid: profile.uid,
-    displayName: (profile.displayName.trim() || 'BriefReady User').slice(0, 120),
+    displayName: profile.displayName.trim().slice(0, 120),
     email: (profile.email.trim() || 'user@example.com').slice(0, 254),
     preferredLanguage: profile.preferredLanguage,
     timezone: (profile.timezone || 'UTC').slice(0, 80),
@@ -210,22 +261,15 @@ export function validateAvatarFile(file: File): string | null {
 }
 
 export function getLocalAvatarFallback(uid: string): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage.getItem(`briefready_local_avatar_${uid}`);
-  } catch {
-    return null;
-  }
+  return safeGetStorageItem(`briefready_local_avatar_${uid}`);
 }
 
 export function saveLocalAvatarFallback(uid: string, dataUrl: string): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.setItem(`briefready_local_avatar_${uid}`, dataUrl);
+  safeSetStorageItem(`briefready_local_avatar_${uid}`, dataUrl);
 }
 
 export function clearLocalAvatarFallback(uid: string): void {
-  if (typeof window === 'undefined') return;
-  window.localStorage.removeItem(`briefready_local_avatar_${uid}`);
+  safeRemoveStorageItem(`briefready_local_avatar_${uid}`);
 }
 
 export async function uploadProfilePhotoToStorage(
@@ -312,13 +356,52 @@ function mapDocToSavedProject(id: string, d: Record<string, unknown>): SavedProj
     scopeChanges: Array.isArray(d.scopeChanges) ? d.scopeChanges : [],
     approvalSnapshots: Array.isArray(d.approvalSnapshots) ? d.approvalSnapshots : [],
     reviewRequests: Array.isArray(d.reviewRequests) ? d.reviewRequests : [],
+    scopeVersions: Array.isArray(d.scopeVersions) ? (d.scopeVersions as ScopeVersion[]) : [],
+    changeRequests: Array.isArray(d.changeRequests) ? (d.changeRequests as ChangeRequestRecord[]) : [],
+    activeApprovedVersion:
+      typeof d.activeApprovedVersion === 'string' ? d.activeApprovedVersion : null,
+    conversationThread:
+      d.conversationThread && typeof d.conversationThread === 'object'
+        ? (d.conversationThread as ConversationThread)
+        : null,
     manualBriefOverrides: (d.manualBriefOverrides as SavedProject['manualBriefOverrides']) ?? {},
     deliverableChecks: (d.deliverableChecks as SavedProject['deliverableChecks']) ?? {},
     aiUsed: Boolean(d.aiUsed),
+    lastAnalysisDurationMs:
+      typeof d.lastAnalysisDurationMs === 'number' && Number.isFinite(d.lastAnalysisDurationMs)
+        ? d.lastAnalysisDurationMs
+        : null,
+    manualEstimateMinutes:
+      typeof d.manualEstimateMinutes === 'number' && Number.isFinite(d.manualEstimateMinutes)
+        ? d.manualEstimateMinutes
+        : null,
     version: Number(d.version ?? 1),
     createdAt: timestampToIso(d.createdAt),
     updatedAt: timestampToIso(d.updatedAt),
   };
+}
+
+export async function loadSavedProjectById(
+  projectId: string,
+  ownerUid: string
+): Promise<SavedProject | null> {
+  const safeId = projectId.trim();
+  if (!safeId || safeId.includes('/')) return null;
+  const path = `projects/${safeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'projects', safeId));
+    if (!snap.exists()) return null;
+    const data = snap.data() as Record<string, unknown>;
+    if (String(data.ownerUid ?? '') !== ownerUid) {
+      throw new Error('PERMISSION_DENIED: You do not have permission to open this project.');
+    }
+    return mapDocToSavedProject(snap.id, data);
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('PERMISSION_DENIED:')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.GET, path);
+  }
 }
 
 export async function listUserProjects(uid: string): Promise<SavedProject[]> {
@@ -415,6 +498,26 @@ export async function createSavedProject(params: {
   }
 }
 
+export function assertUpdateSavedProjectVersionPreconditions(params: {
+  exists: boolean;
+  docOwnerUid?: string;
+  ownerUid: string;
+  currentVersion: number;
+  expectedCurrentVersion?: number;
+}): void {
+  if (!params.exists || params.docOwnerUid !== params.ownerUid) {
+    throw new Error('PERMISSION_DENIED: Project not found or permission denied.');
+  }
+  if (
+    params.expectedCurrentVersion != null &&
+    params.currentVersion !== params.expectedCurrentVersion
+  ) {
+    throw new Error(
+      `VERSION_CONFLICT: This project was modified in another tab (expected v${params.expectedCurrentVersion}, found v${params.currentVersion}). Refresh to load the latest changes.`
+    );
+  }
+}
+
 export async function updateSavedProject(params: {
   projectId: string;
   ownerUid: string;
@@ -422,9 +525,10 @@ export async function updateSavedProject(params: {
   status: ProjectStatus;
   state: AnalysisState;
   nextVersion: number;
+  expectedCurrentVersion?: number;
   newAuditEntries?: ChangeLogEntry[];
   newDecisionEvents?: ProjectDecisionEvent[];
-}): Promise<void> {
+}): Promise<number> {
   const path = `projects/${params.projectId}`;
   const payload = sanitizeProjectPayload({
     ownerUid: params.ownerUid,
@@ -435,70 +539,99 @@ export async function updateSavedProject(params: {
   });
 
   try {
-    // Commit project snapshot + history events atomically in a single batch
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'projects', params.projectId), {
-      title: payload.title,
-      projectType: payload.projectType,
-      status: payload.status,
-      sourceLanguage: payload.sourceLanguage,
-      outputLanguage: payload.outputLanguage,
-      requirements: payload.requirements,
-      questions: payload.questions,
-      contradictions: payload.contradictions,
-      naDecisions: payload.naDecisions,
-      clarityScore: payload.clarityScore,
-      clarityHistory: payload.clarityHistory,
-      scopeChanges: payload.scopeChanges,
-      approvalSnapshots: payload.approvalSnapshots,
-      reviewRequests: payload.reviewRequests,
-      manualBriefOverrides: payload.manualBriefOverrides,
-      deliverableChecks: payload.deliverableChecks,
-      aiUsed: payload.aiUsed,
-      version: payload.version,
-      updatedAt: serverTimestamp(),
-    });
+    const committedVersion = await runTransaction(db, async (tx) => {
+      const projRef = doc(db, 'projects', params.projectId);
+      const projSnap = await tx.get(projRef);
+      const currentVersion = Number(projSnap.data()?.version ?? 1);
 
-    const writtenIds = new Set<string>();
-    const decisionEvents = (params.newDecisionEvents ?? []).slice(-12);
-    for (const ev of decisionEvents) {
-      const eventId = toSafeEventDocId(ev.id);
-      if (writtenIds.has(eventId)) continue;
-      writtenIds.add(eventId);
-      batch.set(doc(db, 'projects', params.projectId, 'history', eventId), {
-        projectId: params.projectId,
+      assertUpdateSavedProjectVersionPreconditions({
+        exists: projSnap.exists(),
+        docOwnerUid: projSnap.data()?.ownerUid ? String(projSnap.data()?.ownerUid) : undefined,
         ownerUid: params.ownerUid,
-        action: (ev.eventType || 'decision').slice(0, 80),
-        field: ev.relatedRequirementId ? `req:${ev.relatedRequirementId}`.slice(0, 80) : 'decision',
-        previousValue: (ev.previousValue ?? '').slice(0, 500),
-        newValue: (ev.newValue ?? ev.description ?? '').slice(0, 500),
-        eventType: ev.eventType.slice(0, 64),
-        actorType: ev.actorType,
-        description: ev.description.slice(0, 320),
-        relatedRequirementId: ev.relatedRequirementId ? ev.relatedRequirementId.slice(0, 128) : null,
-        createdAt: serverTimestamp(),
+        currentVersion,
+        expectedCurrentVersion: params.expectedCurrentVersion,
       });
-    }
 
-    if (decisionEvents.length === 0 && params.newAuditEntries && params.newAuditEntries.length > 0) {
-      for (const entry of params.newAuditEntries.slice(-10)) {
-        const eventId = toSafeEventDocId(entry.id);
+      const resolvedNextVersion = Math.max(payload.version, currentVersion + 1);
+
+      tx.update(projRef, {
+        title: payload.title,
+        projectType: payload.projectType,
+        status: payload.status,
+        sourceLanguage: payload.sourceLanguage,
+        outputLanguage: payload.outputLanguage,
+        originalText: payload.originalText,
+        requirements: payload.requirements,
+        questions: payload.questions,
+        contradictions: payload.contradictions,
+        naDecisions: payload.naDecisions,
+        clarityScore: payload.clarityScore,
+        clarityHistory: payload.clarityHistory,
+        scopeChanges: payload.scopeChanges,
+        approvalSnapshots: payload.approvalSnapshots,
+        reviewRequests: payload.reviewRequests,
+        scopeVersions: payload.scopeVersions,
+        changeRequests: payload.changeRequests,
+        activeApprovedVersion: payload.activeApprovedVersion,
+        conversationThread: payload.conversationThread,
+        manualBriefOverrides: payload.manualBriefOverrides,
+        deliverableChecks: payload.deliverableChecks,
+        aiUsed: payload.aiUsed,
+        lastAnalysisDurationMs: payload.lastAnalysisDurationMs,
+        manualEstimateMinutes: payload.manualEstimateMinutes,
+        version: resolvedNextVersion,
+        updatedAt: serverTimestamp(),
+      });
+
+      const writtenIds = new Set<string>();
+      const decisionEvents = (params.newDecisionEvents ?? []).slice(-12);
+      for (const ev of decisionEvents) {
+        const eventId = toSafeEventDocId(ev.id);
         if (writtenIds.has(eventId)) continue;
         writtenIds.add(eventId);
-        batch.set(doc(db, 'projects', params.projectId, 'history', eventId), {
+        tx.set(doc(db, 'projects', params.projectId, 'history', eventId), {
           projectId: params.projectId,
           ownerUid: params.ownerUid,
-          action: (entry.action || 'Edited').slice(0, 80),
-          field: (entry.field || 'scope').slice(0, 80),
-          previousValue: (entry.previousValue || '').slice(0, 500),
-          newValue: (entry.newValue || '').slice(0, 500),
+          action: (ev.eventType || 'decision').slice(0, 80),
+          field: ev.relatedRequirementId ? `req:${ev.relatedRequirementId}`.slice(0, 80) : 'decision',
+          previousValue: (ev.previousValue ?? '').slice(0, 500),
+          newValue: (ev.newValue ?? ev.description ?? '').slice(0, 500),
+          eventType: ev.eventType.slice(0, 64),
+          actorType: ev.actorType,
+          description: ev.description.slice(0, 320),
+          relatedRequirementId: ev.relatedRequirementId ? ev.relatedRequirementId.slice(0, 128) : null,
           createdAt: serverTimestamp(),
         });
       }
-    }
 
-    await batch.commit();
+      if (decisionEvents.length === 0 && params.newAuditEntries && params.newAuditEntries.length > 0) {
+        for (const entry of params.newAuditEntries.slice(-10)) {
+          const eventId = toSafeEventDocId(entry.id);
+          if (writtenIds.has(eventId)) continue;
+          writtenIds.add(eventId);
+          tx.set(doc(db, 'projects', params.projectId, 'history', eventId), {
+            projectId: params.projectId,
+            ownerUid: params.ownerUid,
+            action: (entry.action || 'Edited').slice(0, 80),
+            field: (entry.field || 'scope').slice(0, 80),
+            previousValue: (entry.previousValue || '').slice(0, 500),
+            newValue: (entry.newValue || '').slice(0, 500),
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      return resolvedNextVersion;
+    });
+
+    return committedVersion;
   } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('VERSION_CONFLICT:') || error.message.startsWith('PERMISSION_DENIED:'))
+    ) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
@@ -736,9 +869,43 @@ export async function deleteReviewLinkByHash(tokenHash: string): Promise<void> {
   }
 }
 
+export function resolveReviewLinkStateFromDoc(
+  d: Record<string, unknown>,
+  nowMs = Date.now()
+): {
+  status: ReviewApprovalStatus;
+  revoked: boolean;
+  expired: boolean;
+  expiresAt: string | null;
+  respondedAt: string | null;
+  clientName: string | null;
+  clientFeedback: string | null;
+} {
+  const rawStatus = (d.status ?? 'awaiting_client_review') as ReviewApprovalStatus;
+  const revoked = Boolean(d.revoked);
+  const expiresAt = d.expiresAt ? timestampToIso(d.expiresAt) : null;
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const isExpired =
+    !revoked &&
+    rawStatus === 'awaiting_client_review' &&
+    (!Number.isFinite(expiresMs) || expiresMs <= nowMs);
+
+  return {
+    status: isExpired ? 'expired' : rawStatus,
+    revoked,
+    expired: isExpired,
+    expiresAt,
+    respondedAt: d.respondedAt ? timestampToIso(d.respondedAt) : null,
+    clientName: typeof d.clientName === 'string' ? d.clientName : null,
+    clientFeedback: typeof d.clientFeedback === 'string' ? d.clientFeedback : null,
+  };
+}
+
 export async function fetchReviewLinkStatus(tokenHash: string): Promise<{
   status: ReviewApprovalStatus;
   revoked: boolean;
+  expired: boolean;
+  expiresAt: string | null;
   respondedAt: string | null;
   clientName: string | null;
   clientFeedback: string | null;
@@ -747,16 +914,564 @@ export async function fetchReviewLinkStatus(tokenHash: string): Promise<{
   try {
     const snap = await getDoc(doc(db, 'reviewLinks', tokenHash));
     if (!snap.exists()) return null;
-    const d = snap.data();
-    return {
-      status: (d.status ?? 'awaiting_client_review') as ReviewApprovalStatus,
-      revoked: Boolean(d.revoked),
-      respondedAt: d.respondedAt ? timestampToIso(d.respondedAt) : null,
-      clientName: typeof d.clientName === 'string' ? d.clientName : null,
-      clientFeedback: typeof d.clientFeedback === 'string' ? d.clientFeedback : null,
-    };
+    return resolveReviewLinkStateFromDoc(snap.data() as Record<string, unknown>);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Round 3: Subcollections + Transactional Versioned Scope Control
+// ---------------------------------------------------------------------------
+export async function saveConversationThreadDoc(params: {
+  projectId: string;
+  ownerUid: string;
+  thread: ConversationThread;
+}): Promise<void> {
+  const { projectId, ownerUid, thread } = params;
+  const path = `projects/${projectId}/conversations/${thread.id}`;
+  try {
+    await setDoc(doc(db, 'projects', projectId, 'conversations', thread.id), {
+      ...stripUndefined(thread),
+      projectId,
+      ownerUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function listProjectScopeVersions(
+  projectId: string,
+  ownerUid: string
+): Promise<ScopeVersion[]> {
+  const path = `projects/${projectId}/scopeVersions`;
+  try {
+    const q = query(
+      collection(db, 'projects', projectId, 'scopeVersions'),
+      where('ownerUid', '==', ownerUid),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as ScopeVersion)
+      .sort((a, b) =>
+        a.semanticMajor !== b.semanticMajor
+          ? a.semanticMajor - b.semanticMajor
+          : a.semanticMinor - b.semanticMinor
+      );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listProjectChangeRequests(
+  projectId: string,
+  ownerUid: string
+): Promise<ChangeRequestRecord[]> {
+  const path = `projects/${projectId}/changeRequests`;
+  try {
+    const q = query(
+      collection(db, 'projects', projectId, 'changeRequests'),
+      where('ownerUid', '==', ownerUid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => d.data() as ChangeRequestRecord)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export function assertImmutableVersionPreconditions(params: {
+  projExists: boolean;
+  projOwnerUid?: string;
+  ownerUid: string;
+  verExists: boolean;
+  existingVersions: ScopeVersion[];
+  activeApprovedVersion?: string | null;
+  scopeVersion: ScopeVersion;
+}): void {
+  if (!params.projExists || params.projOwnerUid !== params.ownerUid) {
+    throw new Error('PERMISSION_DENIED: Project not found or permission denied.');
+  }
+  const hasDuplicateSemantic = params.existingVersions.some(
+    (v) =>
+      v.version === params.scopeVersion.version ||
+      (v.semanticMajor === params.scopeVersion.semanticMajor &&
+        v.semanticMinor === params.scopeVersion.semanticMinor)
+  );
+  if (
+    params.verExists ||
+    hasDuplicateSemantic ||
+    params.activeApprovedVersion === params.scopeVersion.version
+  ) {
+    throw new Error(
+      `CONFLICT: Scope Version v${params.scopeVersion.version} already exists and is immutable.`
+    );
+  }
+}
+
+export async function commitImmutableScopeVersionTransaction(params: {
+  projectId: string;
+  ownerUid: string;
+  scopeVersion: ScopeVersion;
+}): Promise<void> {
+  const { projectId, ownerUid, scopeVersion } = params;
+  const path = `projects/${projectId}/scopeVersions/${scopeVersion.id}`;
+  try {
+    await runTransaction(db, async (tx) => {
+      const projRef = doc(db, 'projects', projectId);
+      const projSnap = await tx.get(projRef);
+      const verRef = doc(db, 'projects', projectId, 'scopeVersions', scopeVersion.id);
+      const verSnap = await tx.get(verRef);
+
+      const projData = projSnap.data() ?? {};
+      const existingVersions = Array.isArray(projData.scopeVersions)
+        ? (projData.scopeVersions as ScopeVersion[])
+        : [];
+
+      assertImmutableVersionPreconditions({
+        projExists: projSnap.exists(),
+        projOwnerUid: projData.ownerUid ? String(projData.ownerUid) : undefined,
+        ownerUid,
+        verExists: verSnap.exists(),
+        existingVersions,
+        activeApprovedVersion:
+          typeof projData.activeApprovedVersion === 'string'
+            ? projData.activeApprovedVersion
+            : null,
+        scopeVersion,
+      });
+
+      const cleanedVersion = stripUndefined({
+        ...scopeVersion,
+        ownerUid,
+        immutable: true as const,
+      });
+
+      tx.set(verRef, {
+        ...cleanedVersion,
+        createdAt: serverTimestamp(),
+      });
+
+      const nextVersionsList = [
+        ...existingVersions.filter((v) => v.id !== scopeVersion.id),
+        stripUndefined(scopeVersion),
+      ].slice(-25);
+
+      tx.update(projRef, {
+        scopeVersions: nextVersionsList,
+        activeApprovedVersion: scopeVersion.version,
+        status: 'scope_confirmed',
+        updatedAt: serverTimestamp(),
+      });
+
+      const evId = makeSafeId('ev');
+      tx.set(doc(db, 'projects', projectId, 'history', evId), {
+        projectId,
+        ownerUid,
+        eventType: 'scope_version_created',
+        actorType: 'system',
+        description: `Locked immutable Scope Version v${scopeVersion.version} (${scopeVersion.approvedBy})`.slice(
+          0,
+          320
+        ),
+        action: 'Scope Version Locked',
+        field: 'scopeVersions',
+        previousValue: String(projData.activeApprovedVersion ?? 'Draft'),
+        newValue: `v${scopeVersion.version}`,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('CONFLICT:') || error.message.startsWith('PERMISSION_DENIED:'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function saveChangeRequestDoc(params: {
+  projectId: string;
+  ownerUid: string;
+  changeRequest: ChangeRequestRecord;
+}): Promise<void> {
+  const { projectId, ownerUid, changeRequest } = params;
+  const path = `projects/${projectId}/changeRequests/${changeRequest.id}`;
+  try {
+    await setDoc(doc(db, 'projects', projectId, 'changeRequests', changeRequest.id), {
+      ...stripUndefined(changeRequest),
+      ownerUid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createChangeRequestReviewLink(params: {
+  ownerUid: string;
+  projectId: string;
+  projectTitle: string;
+  baseVersion: ScopeVersion;
+  changeRequest: ChangeRequestRecord;
+  reviewRequest: ReviewRequestRecord;
+  clarityScore: number | null;
+}): Promise<void> {
+  const {
+    ownerUid,
+    projectId,
+    projectTitle,
+    baseVersion,
+    changeRequest,
+    reviewRequest,
+    clarityScore,
+  } = params;
+  const path = `reviewLinks/${reviewRequest.tokenHash}`;
+  const publicSnapshot = stripUndefined(
+    buildPublicChangeRequestSnapshot({
+      projectTitle,
+      baseVersion,
+      changeRequest,
+      reviewRequest,
+      clarityScore,
+    })
+  );
+
+  try {
+    await setDoc(doc(db, 'reviewLinks', reviewRequest.tokenHash), {
+      tokenHash: reviewRequest.tokenHash,
+      ownerUid,
+      projectId,
+      requestId: reviewRequest.id,
+      version: reviewRequest.version,
+      status: 'awaiting_client_review',
+      revoked: false,
+      expiresAt: Timestamp.fromDate(new Date(reviewRequest.expiresAt)),
+      createdAt: serverTimestamp(),
+      revokedAt: null,
+      respondedAt: null,
+      clientName: null,
+      clientFeedback: null,
+      snapshot: publicSnapshot,
+    });
+
+    await setDoc(doc(db, 'projects', projectId, 'changeRequests', changeRequest.id), {
+      ...stripUndefined(changeRequest),
+      ownerUid,
+      status: 'pending_client_approval',
+      reviewTokenHash: reviewRequest.tokenHash,
+      shareUrl: reviewRequest.shareUrl,
+      recipientLabel: reviewRequest.recipientLabel,
+      expiresAt: reviewRequest.expiresAt,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function assertApproveChangeRequestPreconditions(params: {
+  projExists: boolean;
+  projOwnerUid?: string;
+  ownerUid: string;
+  verExists: boolean;
+  crDocStatus?: string;
+  existingVersions: ScopeVersion[];
+  existingCrs: ChangeRequestRecord[];
+  activeApprovedVersion?: string | null;
+  changeRequest: ChangeRequestRecord;
+  nextScopeVersion: ScopeVersion;
+}): void {
+  if (!params.projExists || params.projOwnerUid !== params.ownerUid) {
+    throw new Error('PERMISSION_DENIED: Project not found or unauthorized.');
+  }
+  if (
+    params.activeApprovedVersion &&
+    params.activeApprovedVersion !== params.changeRequest.baseVersion
+  ) {
+    throw new Error(
+      `CONFLICT: Approved baseline changed from v${params.changeRequest.baseVersion} to v${params.activeApprovedVersion}. Refresh to review against the latest locked version.`
+    );
+  }
+  if (params.crDocStatus === 'approved' || params.crDocStatus === 'rejected') {
+    throw new Error(
+      `CONFLICT: Change request ${params.changeRequest.id} already decided (${params.crDocStatus}).`
+    );
+  }
+  const embeddedCr = params.existingCrs.find((c) => c.id === params.changeRequest.id);
+  if (embeddedCr && (embeddedCr.status === 'approved' || embeddedCr.status === 'rejected')) {
+    throw new Error(
+      `CONFLICT: Change request ${params.changeRequest.id} already decided (${embeddedCr.status}).`
+    );
+  }
+  const hasDuplicateVersion = params.existingVersions.some(
+    (v) =>
+      v.version === params.nextScopeVersion.version ||
+      (v.semanticMajor === params.nextScopeVersion.semanticMajor &&
+        v.semanticMinor === params.nextScopeVersion.semanticMinor)
+  );
+  if (params.verExists || hasDuplicateVersion) {
+    throw new Error(
+      `CONFLICT: Immutable Scope Version v${params.nextScopeVersion.version} already exists.`
+    );
+  }
+}
+
+export function assertRejectChangeRequestPreconditions(params: {
+  projExists: boolean;
+  projOwnerUid?: string;
+  ownerUid: string;
+  crDocStatus?: string;
+  existingCrs: ChangeRequestRecord[];
+  changeRequestId: string;
+}): void {
+  if (!params.projExists || params.projOwnerUid !== params.ownerUid) {
+    throw new Error('PERMISSION_DENIED: Project not found or unauthorized.');
+  }
+  if (params.crDocStatus === 'approved' || params.crDocStatus === 'rejected') {
+    throw new Error(
+      `CONFLICT: Change request ${params.changeRequestId} already decided (${params.crDocStatus}).`
+    );
+  }
+  const embeddedCr = params.existingCrs.find((c) => c.id === params.changeRequestId);
+  if (embeddedCr && (embeddedCr.status === 'approved' || embeddedCr.status === 'rejected')) {
+    throw new Error(
+      `CONFLICT: Change request ${params.changeRequestId} already decided (${embeddedCr.status}).`
+    );
+  }
+}
+
+/**
+ * Atomically approves a pending/draft ChangeRequest inside a Firestore transaction:
+ * - Guards against concurrent duplicate approvals, stale baseVersion races, or mutating an already-decided CR.
+ * - Creates a brand-new immutable ScopeVersion document without modifying prior versions.
+ * - Updates ChangeRequest status to 'approved' and sets project.activeApprovedVersion.
+ * - Writes both change_request_approved and scope_version_created events to /history.
+ */
+export async function approveChangeRequestAtomically(params: {
+  projectId: string;
+  ownerUid: string;
+  changeRequest: ChangeRequestRecord;
+  nextScopeVersion: ScopeVersion;
+  approvedBy: string;
+  clientFeedback?: string | null;
+}): Promise<void> {
+  const {
+    projectId,
+    ownerUid,
+    changeRequest,
+    nextScopeVersion,
+    approvedBy,
+    clientFeedback = null,
+  } = params;
+  const path = `projects/${projectId}/changeRequests/${changeRequest.id}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const projRef = doc(db, 'projects', projectId);
+      const crRef = doc(db, 'projects', projectId, 'changeRequests', changeRequest.id);
+      const nextVerRef = doc(db, 'projects', projectId, 'scopeVersions', nextScopeVersion.id);
+
+      const [projSnap, crSnap, verSnap] = await Promise.all([
+        tx.get(projRef),
+        tx.get(crRef),
+        tx.get(nextVerRef),
+      ]);
+
+      const projData = projSnap.data() ?? {};
+      const existingVersions = Array.isArray(projData.scopeVersions)
+        ? (projData.scopeVersions as ScopeVersion[])
+        : [];
+      const existingCrs = Array.isArray(projData.changeRequests)
+        ? (projData.changeRequests as ChangeRequestRecord[])
+        : [];
+
+      assertApproveChangeRequestPreconditions({
+        projExists: projSnap.exists(),
+        projOwnerUid: projData.ownerUid ? String(projData.ownerUid) : undefined,
+        ownerUid,
+        verExists: verSnap.exists(),
+        crDocStatus: crSnap.exists() ? String(crSnap.data().status ?? '') : undefined,
+        existingVersions,
+        existingCrs,
+        activeApprovedVersion:
+          typeof projData.activeApprovedVersion === 'string'
+            ? projData.activeApprovedVersion
+            : null,
+        changeRequest,
+        nextScopeVersion,
+      });
+
+      const nowIso = nextScopeVersion.approvedAt;
+      const updatedCr: ChangeRequestRecord = {
+        ...changeRequest,
+        status: 'approved',
+        decidedAt: nowIso,
+        decidedBy: approvedBy,
+        clientFeedback,
+        resultingVersionId: nextScopeVersion.id,
+        resultingVersion: nextScopeVersion.version,
+        updatedAt: nowIso,
+      };
+
+      tx.set(nextVerRef, {
+        ...stripUndefined(nextScopeVersion),
+        ownerUid,
+        immutable: true as const,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(crRef, {
+        ...stripUndefined(updatedCr),
+        ownerUid,
+      });
+
+      const nextVersionsList = [
+        ...existingVersions.filter((v) => v.id !== nextScopeVersion.id),
+        stripUndefined(nextScopeVersion),
+      ].slice(-25);
+
+      const nextCrsList = [
+        ...existingCrs.filter((c) => c.id !== updatedCr.id),
+        stripUndefined(updatedCr),
+      ].slice(-40);
+
+      tx.update(projRef, {
+        scopeVersions: nextVersionsList,
+        changeRequests: nextCrsList,
+        activeApprovedVersion: nextScopeVersion.version,
+        updatedAt: serverTimestamp(),
+      });
+
+      const evCrId = makeSafeId('ev');
+      tx.set(doc(db, 'projects', projectId, 'history', evCrId), {
+        projectId,
+        ownerUid,
+        eventType: 'change_request_approved',
+        actorType: 'client',
+        description: `Approved Change Request "${updatedCr.title}" (${approvedBy})`.slice(0, 320),
+        action: 'Change Request Approved',
+        field: 'changeRequests',
+        previousValue: `v${updatedCr.baseVersion}`,
+        newValue: `v${nextScopeVersion.version}`,
+        createdAt: serverTimestamp(),
+      });
+
+      const evVerId = makeSafeId('ev');
+      tx.set(doc(db, 'projects', projectId, 'history', evVerId), {
+        projectId,
+        ownerUid,
+        eventType: 'scope_version_created',
+        actorType: 'system',
+        description: `Created immutable Scope Version v${nextScopeVersion.version} from Change Request ${updatedCr.id}`.slice(
+          0,
+          320
+        ),
+        action: 'Scope Version Created',
+        field: 'scopeVersions',
+        previousValue: `v${updatedCr.baseVersion}`,
+        newValue: `v${nextScopeVersion.version}`,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('CONFLICT:') || error.message.startsWith('PERMISSION_DENIED:'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rejectChangeRequestTransaction(params: {
+  projectId: string;
+  ownerUid: string;
+  changeRequest: ChangeRequestRecord;
+  rejectedBy: string;
+  clientFeedback?: string | null;
+}): Promise<void> {
+  const { projectId, ownerUid, changeRequest, rejectedBy, clientFeedback = null } = params;
+  const path = `projects/${projectId}/changeRequests/${changeRequest.id}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const projRef = doc(db, 'projects', projectId);
+      const crRef = doc(db, 'projects', projectId, 'changeRequests', changeRequest.id);
+      const [projSnap, crSnap] = await Promise.all([tx.get(projRef), tx.get(crRef)]);
+
+      const projData = projSnap.data() ?? {};
+      const existingCrs = Array.isArray(projData.changeRequests)
+        ? (projData.changeRequests as ChangeRequestRecord[])
+        : [];
+
+      assertRejectChangeRequestPreconditions({
+        projExists: projSnap.exists(),
+        projOwnerUid: projData.ownerUid ? String(projData.ownerUid) : undefined,
+        ownerUid,
+        crDocStatus: crSnap.exists() ? String(crSnap.data().status ?? '') : undefined,
+        existingCrs,
+        changeRequestId: changeRequest.id,
+      });
+
+      const nowIso = new Date().toISOString();
+      const updatedCr: ChangeRequestRecord = {
+        ...changeRequest,
+        status: 'rejected',
+        decidedAt: nowIso,
+        decidedBy: rejectedBy,
+        clientFeedback,
+        updatedAt: nowIso,
+      };
+
+      tx.set(crRef, {
+        ...stripUndefined(updatedCr),
+        ownerUid,
+      });
+
+      const nextCrsList = [
+        ...existingCrs.filter((c) => c.id !== updatedCr.id),
+        stripUndefined(updatedCr),
+      ].slice(-40);
+
+      tx.update(projRef, {
+        changeRequests: nextCrsList,
+        updatedAt: serverTimestamp(),
+      });
+
+      const evId = makeSafeId('ev');
+      tx.set(doc(db, 'projects', projectId, 'history', evId), {
+        projectId,
+        ownerUid,
+        eventType: 'change_request_rejected',
+        actorType: 'client',
+        description: `Rejected Change Request "${updatedCr.title}" (${rejectedBy}) — baseline v${updatedCr.baseVersion} unchanged`.slice(
+          0,
+          320
+        ),
+        action: 'Change Request Rejected',
+        field: 'changeRequests',
+        previousValue: updatedCr.status,
+        newValue: 'rejected',
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.startsWith('CONFLICT:') || error.message.startsWith('PERMISSION_DENIED:'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -775,25 +1490,27 @@ export async function deleteProjectRecursively(
     }
   }
 
-  const historyPath = `projects/${projectId}/history`;
-  try {
-    while (true) {
-      const q = query(
-        collection(db, 'projects', projectId, 'history'),
-        where('ownerUid', '==', ownerUid),
-        limit(200)
-      );
-      const historySnap = await getDocs(q);
-      if (historySnap.empty) break;
-      const batch = writeBatch(db);
-      historySnap.docs.forEach((docSnap) => {
-        batch.delete(docSnap.ref);
-      });
-      await batch.commit();
-      if (historySnap.size < 200) break;
+  for (const subcol of ['history', 'conversations', 'scopeVersions', 'changeRequests'] as const) {
+    const subPath = `projects/${projectId}/${subcol}`;
+    try {
+      while (true) {
+        const q = query(
+          collection(db, 'projects', projectId, subcol),
+          where('ownerUid', '==', ownerUid),
+          limit(200)
+        );
+        const subSnap = await getDocs(q);
+        if (subSnap.empty) break;
+        const batch = writeBatch(db);
+        subSnap.docs.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        if (subSnap.size < 200) break;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, subPath);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, historyPath);
   }
 
   const projectPath = `projects/${projectId}`;
@@ -827,17 +1544,25 @@ export async function deleteAllUserProjects(uid: string): Promise<number> {
 export async function exportAllUserData(uid: string): Promise<Record<string, unknown>> {
   const profile = await getUserProfile(uid);
   const projects = await listUserProjects(uid);
-  const projectsWithHistory = await Promise.all(
+  const projectsWithDetails = await Promise.all(
     projects.map(async (p) => ({
       ...p,
       history: await listProjectHistory(p.id, uid),
+      scopeVersions:
+        p.scopeVersions && p.scopeVersions.length > 0
+          ? p.scopeVersions
+          : await listProjectScopeVersions(p.id, uid).catch(() => []),
+      changeRequests:
+        p.changeRequests && p.changeRequests.length > 0
+          ? p.changeRequests
+          : await listProjectChangeRequests(p.id, uid).catch(() => []),
     }))
   );
   return {
     exportedAt: new Date().toISOString(),
     service: 'BriefReady',
     user: profile,
-    projects: projectsWithHistory,
+    projects: projectsWithDetails,
   };
 }
 
@@ -886,6 +1611,48 @@ export async function deleteAccountAndAllData(user: User): Promise<void> {
   }
 
   await deleteAllUserAvatarsFromStorage(uid);
+
+  // Prefer server-side cascade endpoint (/api/account/delete) with verified ID token
+  let serverEndpointHandled = false;
+  try {
+    const idToken = await user.getIdToken();
+    const res = await fetch('/api/account/delete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    const json = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      code?: string;
+      message?: string;
+    } | null;
+
+    if (res.ok && json?.ok) {
+      serverEndpointHandled = true;
+    } else if (json?.code === 'REQUIRES_RECENT_LOGIN') {
+      throw new Error(
+        json.message ||
+          'For security, please sign out and sign back in before deleting your account (auth/requires-recent-login).'
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('requires-recent-login')) {
+      throw err;
+    }
+    // Fall back to client-side SDK cascade only if backend route is unreachable
+  }
+
+  if (serverEndpointHandled) {
+    try {
+      await auth.signOut();
+    } catch {
+      // Account has already been deleted server-side
+    }
+    return;
+  }
+
   await deleteAllUserProjects(uid);
   try {
     await deleteDoc(doc(db, 'users', uid));

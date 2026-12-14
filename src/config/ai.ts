@@ -4,8 +4,11 @@ export const AI_CONFIG = {
   promptVersion: 'v1',
   schemaVersion: '1.0.0',
   maxInputChars: 8000,
-  requestTimeoutMs: 25000,
-  maxRetries: 1,
+  requestTimeoutMs: 12000,
+  overallTimeoutMs: 28000,
+  maxRetries: 2,
+  retryBaseDelayMs: 250,
+  retryMaxDelayMs: 2000,
   maxOutputTokens: 2048,
   rateLimitWindowMs: 60_000,
   rateLimitMaxRequests: 10,
@@ -18,5 +21,5 @@ export const AI_CONFIG = {
   retentionNotice:
     'Depending on the API plan in use, Google may use submitted text to improve its products and human reviewers may read it. Do not send confidential client information unless the plan in use excludes this.',
   systemInstruction:
-    'You analyse one pasted client request for a freelancer. Return only JSON matching the schema. For every item, `quote` must be copied verbatim, character for character from the request: never paraphrase, translate or merge sentences. Use `status: "confirmed"` only when the request explicitly states the point with a concrete value. Use `"unclear"` when the point is mentioned but vague, partial or relative. If you are unsure, use `"unclear"`. Do not invent requirements the client did not state. Put missing decisions only in `suggested_gaps` as polite questions for the client. Report contradictions only when two quoted statements truly conflict. Keep the original language of the request in quotes; write descriptions in the language requested.',
+    'You analyse one pasted client request for a freelancer. Return only JSON matching the schema. For every item, `quote` must be copied verbatim, character for character from the request: never paraphrase, translate or merge sentences. Use `status: "confirmed"` only when the request explicitly states the point with a concrete, unconditional value. Use `"unclear"` when the point is approximate, hedged, conditional, vague, partial or relative (including "around", "approximately", "maybe", "lagbhag", "kareeb", "shayad", "if approved"). If you are unsure, use `"unclear"`. Do not invent requirements the client did not state. If the input is random nonsense, gibberish, or unrelated social chatter with zero project work or deliverables, return empty arrays for `items`, `suggested_gaps`, and `contradictions`. Put missing decisions only in `suggested_gaps` as polite questions when the text actually describes a project. Report contradictions only when two quoted statements truly conflict. Keep the original language of the request in quotes; write descriptions in the language requested.',
 } as const;

@@ -23,7 +23,7 @@ import {
   type Priority,
   type Question,
   type SavedProject,
-} from '../engine';
+} from '../engine/core';
 import {
   Badge,
   type BadgeTone,
@@ -54,6 +54,7 @@ interface ScopeGapRadarViewProps {
   onToggleNaDecision?: (decision: CoreDecision) => void;
   onNavigateToRequirement?: (reqId: string) => void;
   onOpenReplyForQuestion: (q: Question) => void;
+  onOpenProjects?: () => void;
   onOpenAnalyseWorkspace: () => void;
 }
 
@@ -103,6 +104,7 @@ export const ScopeGapRadarView: React.FC<ScopeGapRadarViewProps> = ({
   onToggleNaDecision,
   onNavigateToRequirement,
   onOpenReplyForQuestion,
+  onOpenProjects,
   onOpenAnalyseWorkspace,
 }) => {
   const [answeringId, setAnsweringId] = useState<string | null>(null);
@@ -140,11 +142,18 @@ export const ScopeGapRadarView: React.FC<ScopeGapRadarViewProps> = ({
         <EmptyState
           icon={Radar}
           title="No active project loaded for Readiness Check"
-          description="Create a project brief from a client request or reopen a saved project to inspect unresolved blockers and missing scope decisions."
+          description="Create a brief from a client request or open a saved project to inspect unresolved blockers and missing scope decisions."
           action={
             <Button variant="primary" size="md" onClick={onStartNewAnalysis}>
-              Create Project Brief
+              Create a brief
             </Button>
+          }
+          secondaryAction={
+            onOpenProjects ? (
+              <Button variant="outline" size="md" onClick={onOpenProjects}>
+                Open a project
+              </Button>
+            ) : undefined
           }
         />
 
@@ -315,11 +324,11 @@ export const ScopeGapRadarView: React.FC<ScopeGapRadarViewProps> = ({
                     <h2 className="text-sm font-bold text-[#10243A] dark:text-white">
                       {meta.title}
                     </h2>
-                    <span className="text-xs font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+                    <span className="text-xs font-mono text-[#475569] dark:text-slate-400 tabular-nums">
                       ({items.length})
                     </span>
                   </div>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  <p className="text-xs text-[#475569] dark:text-slate-400">
                     {meta.subtitle}
                   </p>
                 </div>
@@ -356,7 +365,7 @@ export const ScopeGapRadarView: React.FC<ScopeGapRadarViewProps> = ({
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="space-y-1 flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748B] dark:text-slate-400">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#475569] dark:text-slate-400">
                             <span className="font-semibold text-[#10243A] dark:text-slate-200">
                               {CORE_DECISION_LABELS[item.coreDecision]}
                             </span>

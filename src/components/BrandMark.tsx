@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 
 export const BRAND_NAME = 'BriefReady';
-export const BRAND_TAGLINE = 'Clarity Before Commitment.';
+export const BRAND_TAGLINE = 'Make the scope clear before the work begins.';
 export const BRAND_ICON_SRC = '/brand/briefready-icon.png';
 export const BRAND_FULL_LOGO_SRC = '/brand/briefready-logo-full.png';
 
@@ -101,7 +101,7 @@ export const BrandLoadingScreen: React.FC<{ message?: string }> = ({
         <div className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#2563EB] to-[#06B6D4] animate-pulse" />
       </div>
 
-      <p className="text-xs text-[#64748B] dark:text-slate-400">{message}</p>
+      <p className="text-xs text-[#475569] dark:text-slate-300">{message}</p>
     </div>
   </div>
 );
@@ -121,6 +121,7 @@ interface UserAvatarProps {
   email?: string | null;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
+  decorative?: boolean;
 }
 
 const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
@@ -137,6 +138,7 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   email,
   size = 'sm',
   className = '',
+  decorative = false,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -150,7 +152,8 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     return (
       <img
         src={photoUrl}
-        alt={name ? `${name} avatar` : 'User avatar'}
+        alt={decorative ? '' : name ? `${name} avatar` : 'User avatar'}
+        aria-hidden={decorative || undefined}
         referrerPolicy="no-referrer"
         onError={() => setImgFailed(true)}
         className={`rounded-full object-cover border border-[#2563EB]/25 dark:border-[#3B82F6]/40 shrink-0 ${SIZE_CLASSES[size]} ${className}`}
@@ -160,7 +163,8 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   return (
     <span
-      aria-label={name ? `${name} initials` : 'User initials'}
+      aria-hidden={decorative ? true : undefined}
+      aria-label={decorative ? undefined : name ? `${name} initials` : 'User initials'}
       className={`inline-flex items-center justify-center rounded-full bg-gradient-to-br from-[#0B2545] via-[#2563EB] to-[#06B6D4] text-white font-semibold tracking-tight select-none shrink-0 ring-1 ring-white/20 ${SIZE_CLASSES[size]} ${className}`}
     >
       {initials}

@@ -1,21 +1,28 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { signOut } from 'firebase/auth';
 import { MotionConfig } from 'motion/react';
-import { AlertCircle, ShieldCheck } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import { AI_CONFIG } from './config/ai';
 import {
+  assessChangeImpact,
   buildActiveRisks,
   buildApprovalSnapshot,
   buildProjectSyncFingerprint,
   calculateClarityScore,
+  convertThreadDecisionsToRequirements,
+  createChangeRequestRecord,
+  createInitialScopeVersion,
+  createNextScopeVersion,
   detectScopeDrift,
-  downloadBriefAsPdf,
   evaluateProjectReadiness,
   generateReviewToken,
+  getLatestScopeVersion,
   mergeVerifiedAiResults,
   mergeVerifiedScopeDriftAiResults,
+  portableProjectToAnalysisState,
   resolveCloudSyncInfo,
   resolveScopeDriftBaseline,
+  runLocalAnalysisAsync,
   runLocalAnalysisPipeline,
   sha256HexSync,
   type ActorType,
@@ -25,9 +32,12 @@ import {
   type BriefSections,
   type Category,
   type ChangeLogEntry,
+  type ChangeRequestRecord,
   type Classification,
+  type ConversationThread,
   type CoreDecision,
   type DecisionEventType,
+  type PortableProjectData,
   type Priority,
   type ProjectDecisionEvent,
   type ProjectStatus,
@@ -36,170 +46,96 @@ import {
   type ReviewRequestRecord,
   type SavedProject,
   type ScopeChangeRecord,
+  type ScopeDriftClassification,
   type ScopeDriftDecision,
+  type ScopeVersion,
   type SupportedUiLanguage,
-  type UserProfile,
-} from './engine';
-import { auth, testFirestoreConnection } from './firebase/firebase';
+} from './engine/core';
+import { auth, getOptionalAppCheckToken } from './firebase/firebase';
 import {
+  approveChangeRequestAtomically,
+  commitImmutableScopeVersionTransaction,
+  createChangeRequestReviewLink,
   createPublicReviewLink,
   createSavedProject,
-  deleteAccountAndAllData,
-  deleteAllUserProjects,
-  deleteProjectRecursively,
   deleteReviewLinkByHash,
-  duplicateSavedProject,
-  exportAllUserData,
   fetchReviewLinkStatus,
-  getLocalAvatarFallback,
-  getUserProfile,
+  listProjectChangeRequests,
   listProjectDecisionHistory,
   listProjectHistory,
-  listUserProjects,
+  listProjectScopeVersions,
+  loadSavedProjectById,
+  rejectChangeRequestTransaction,
   renameOrUpdateProjectStatus,
   revokePublicReviewLink,
+  saveChangeRequestDoc,
+  saveConversationThreadDoc,
   saveUserProfile,
   updateSavedProject,
 } from './firebase/projectStore';
 import { getDictionary, getTextDirection } from './i18n';
 import {
+  getStoredThemeMode,
+  getStoredUiLanguage,
+  isIntroSkipped,
+  setItem as safeSetStorageItem,
+} from './utils/safeStorage';
+import {
+  buildWorkspaceNotifications,
+  extractPublicReviewRequest,
+  makeDecisionEvent,
+  makeLogEntry,
+  markReapprovalIfNeeded,
+  recalculateAnalysis,
+} from './utils/analysisStateHelpers';
+import {
+  getStoredSidebarTheme,
+  resolveNavigationTarget,
+  setStoredSidebarTheme,
+  type SidebarThemeMode,
+} from './config/navigation';
+import {
   AppShell,
   type PrivacyAnchorSection,
-  type RealNotificationItem,
   type WorkspacePageId,
 } from './components/AppShell';
 import { AuthModal, OnboardingModal } from './components/AuthModal';
 import { BrandLoadingScreen } from './components/BrandMark';
-import { ClarityBar } from './components/ClarityBar';
-import { ClientApprovalsView } from './components/ClientApprovalsView';
-import { ClientCommunicationPageView } from './components/ClientCommunicationPageView';
 import { AiConsentModal, SaveProjectModal } from './components/ConsentAndSaveModals';
-import { HelpDocsModal } from './components/HelpDocsModal';
 import { type ReplyFocusSeed } from './components/OfficialReplyComposer';
-import { EXAMPLE_REQUESTS, OriginalRequestPanel } from './components/OriginalRequestPanel';
-import { OverviewView } from './components/OverviewView';
-import { PrivacySettingsView, type ThemeMode } from './components/PrivacySettingsView';
-import { ProjectsView } from './components/ProjectsView';
-import { PublicClientReviewView } from './components/PublicClientReviewView';
-import { ReadinessReportModal } from './components/ReadinessReportModal';
-import { ReviewPanel, type ReviewTabId } from './components/ReviewPanel';
-import { SavedBriefsView } from './components/SavedBriefsView';
-import { ScopeDriftView } from './components/ScopeDriftView';
-import { ScopeGapRadarView } from './components/ScopeGapRadarView';
-import { TimelinePageView } from './components/TimelinePageView';
-import { TraceabilityPageView } from './components/TraceabilityPageView';
+import { EXAMPLE_REQUESTS } from './components/OriginalRequestPanel';
+import { type ThemeMode } from './components/PrivacySettingsView';
+import { type ReviewTabId } from './components/ReviewPanel';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
-import { CinematicIntroExperience } from './components/intro';
+import { WorkspacePageRenderer } from './components/WorkspacePageRenderer';
+import { useAuthAndProfile } from './hooks/useAuthAndProfile';
 import { useGlobalHotkeys } from './hooks/useGlobalHotkeys';
+
+const CinematicIntroExperience = lazy(() =>
+  import('./components/intro').then((m) => ({ default: m.CinematicIntroExperience }))
+);
+const PublicClientReviewView = lazy(() =>
+  import('./components/PublicClientReviewView').then((m) => ({
+    default: m.PublicClientReviewView,
+  }))
+);
+const HelpDocsModal = lazy(() =>
+  import('./components/HelpDocsModal').then((m) => ({ default: m.HelpDocsModal }))
+);
+const ReadinessReportModal = lazy(() =>
+  import('./components/ReadinessReportModal').then((m) => ({ default: m.ReadinessReportModal }))
+);
 
 const INTRO_SKIPPED_STORAGE_KEY = 'briefready_intro_skipped';
 
-function makeLogEntry(
-  action: string,
-  field: string,
-  previousValue: string,
-  newValue: string
-): ChangeLogEntry {
-  return {
-    id: `chg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: new Date().toISOString(),
-    action,
-    field,
-    previousValue,
-    newValue,
-  };
-}
-
-function makeDecisionEvent(
-  projectId: string | null,
-  eventType: DecisionEventType,
-  actorType: ActorType,
-  description: string,
-  opts?: {
-    relatedRequirementId?: string | null;
-    previousValue?: string;
-    newValue?: string;
-  }
-): ProjectDecisionEvent {
-  return {
-    id: `dec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    projectId: projectId ?? 'local',
-    eventType,
-    actorType,
-    description,
-    timestamp: new Date().toISOString(),
-    relatedRequirementId: opts?.relatedRequirementId ?? null,
-    previousValue: opts?.previousValue,
-    newValue: opts?.newValue,
-  };
-}
-
-function markReapprovalIfNeeded(
-  requests?: ReviewRequestRecord[]
-): ReviewRequestRecord[] | undefined {
-  if (!requests || requests.length === 0) return requests;
-  let mutated = false;
-  const next = requests.map((req, idx) => {
-    if (
-      idx === requests.length - 1 &&
-      (req.status === 'approved' || req.status === 'awaiting_client_review') &&
-      !req.requiresReapproval
-    ) {
-      mutated = true;
-      return { ...req, requiresReapproval: true };
-    }
-    return req;
-  });
-  return mutated ? next : requests;
-}
-
-function extractPublicReviewToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  const params = new URLSearchParams(window.location.search);
-  const queryToken = params.get('review');
-  if (queryToken && /^[a-f0-9]{16,128}$/i.test(queryToken.trim())) {
-    return queryToken.trim();
-  }
-  const pathMatch = window.location.pathname.match(/^\/review\/([a-f0-9]{16,128})\/?$/i);
-  return pathMatch ? pathMatch[1] : null;
-}
-
-function recalculateAnalysis(state: AnalysisState, snapshotNote?: string): AnalysisState {
-  const risks = buildActiveRisks(state.requirements, state.questions);
-  const clarity = calculateClarityScore({
-    projectType: state.projectType,
-    requirements: state.requirements,
-    questions: state.questions,
-    naDecisions: state.naDecisions,
-  });
-
-  const nextHistory = snapshotNote
-    ? [
-        ...state.clarityHistory,
-        {
-          timestamp: new Date().toISOString(),
-          score: clarity.score,
-          settledCount: clarity.settledCount,
-          applicableCount: clarity.applicableCount,
-          note: snapshotNote,
-        },
-      ].slice(-25)
-    : state.clarityHistory;
-
-  return {
-    ...state,
-    risks,
-    clarity,
-    clarityHistory: nextHistory,
-  };
-}
-
 export default function App() {
-  const publicReviewToken = extractPublicReviewToken();
-  if (publicReviewToken) {
+  const reviewRoute = extractPublicReviewRequest();
+  if (reviewRoute?.present) {
     return (
       <MotionConfig reducedMotion="user">
-        <PublicClientReviewView token={publicReviewToken} />
+        <Suspense fallback={<BrandLoadingScreen />}>
+          <PublicClientReviewView token={reviewRoute.token} />
+        </Suspense>
       </MotionConfig>
     );
   }
@@ -210,25 +146,15 @@ function WorkspaceApp() {
   // Navigation, Theme, Language & Modals
   const [activeView, setActiveView] = useState<WorkspacePageId>('overview');
   const [mobilePane, setMobilePane] = useState<'input' | 'review'>('input');
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
-    const stored = typeof window !== 'undefined' ? window.localStorage.getItem('briefready_theme') : null;
-    return stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'light';
-  });
-  const [uiLanguage, setUiLanguage] = useState<SupportedUiLanguage>(() => {
-    const stored = typeof window !== 'undefined' ? window.localStorage.getItem('briefready_lang') : null;
-    return stored === 'en' || stored === 'hi' || stored === 'ar' ? stored : 'en';
-  });
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredThemeMode());
+  const [sidebarTheme, setSidebarTheme] = useState<SidebarThemeMode>(() => getStoredSidebarTheme());
+  const [uiLanguage, setUiLanguage] = useState<SupportedUiLanguage>(() => getStoredUiLanguage());
 
-  // Firebase Auth, Profile, Avatar & Saved Workspace State
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [showOnboarding, setShowOnboarding] = useState(false);
+  // Modals & UI Shell State
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showIntro, setShowIntro] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(INTRO_SKIPPED_STORAGE_KEY) !== '1';
+    return !isIntroSkipped(INTRO_SKIPPED_STORAGE_KEY);
   });
   const [introReplayReveal, setIntroReplayReveal] = useState(true);
   const [showHelpDocs, setShowHelpDocs] = useState(false);
@@ -238,8 +164,6 @@ function WorkspaceApp() {
   const [inputFocusNonce, setInputFocusNonce] = useState(0);
   const [escapeNonce, setEscapeNonce] = useState(0);
   const [goChordActive, setGoChordActive] = useState(false);
-  const [projects, setProjects] = useState<SavedProject[]>([]);
-  const [projectsLoading, setProjectsLoading] = useState(false);
 
   // Active Analysis State (kept in browser memory until user explicitly saves)
   const [rawText, setRawText] = useState('');
@@ -276,10 +200,12 @@ function WorkspaceApp() {
   // Scope Drift & Readiness Preview State
   const [scopeDriftMessage, setScopeDriftMessage] = useState('');
   const [scopeDriftAiLoading, setScopeDriftAiLoading] = useState(false);
+  const [scopeDriftAiNotice, setScopeDriftAiNotice] = useState<string | null>(null);
   const [readinessModalOpen, setReadinessModalOpen] = useState(false);
 
   // Modals & Async feedback
   const [showAiConsent, setShowAiConsent] = useState(false);
+  const [localAnalysing, setLocalAnalysing] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiBudgetNotice, setAiBudgetNotice] = useState<string | null>(null);
@@ -287,12 +213,170 @@ function WorkspaceApp() {
   const [savingProject, setSavingProject] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [projectUrlLoading, setProjectUrlLoading] = useState(false);
+  const [projectUrlError, setProjectUrlError] = useState<string | null>(null);
+
+  // Single-flight operation lock prevents duplicate submissions from rapid double-clicks
+  const inFlightOpsRef = useRef<Set<string>>(new Set());
+  const aiAbortControllerRef = useRef<AbortController | null>(null);
+  const scopeDriftAbortControllerRef = useRef<AbortController | null>(null);
+  const runSingleFlight = useCallback(
+    async <T,>(opKey: string, fn: () => Promise<T>): Promise<T | undefined> => {
+      if (inFlightOpsRef.current.has(opKey)) return undefined;
+      inFlightOpsRef.current.add(opKey);
+      try {
+        return await fn();
+      } finally {
+        inFlightOpsRef.current.delete(opKey);
+      }
+    },
+    []
+  );
+
+  const initialRequestedProjectRef = useRef<string | null>(
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('project')?.trim() || null
+      : null
+  );
+  const handledUrlProjectKeyRef = useRef<string | null>(null);
+  const prevAuthUidRef = useRef<string | null | undefined>(undefined);
+
+  const syncProjectUrlParam = useCallback((projectId: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (projectId) {
+        url.searchParams.set('project', projectId);
+      } else {
+        url.searchParams.delete('project');
+      }
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // Ignore history API restrictions in embedded sandboxes
+    }
+  }, []);
 
   const dict = getDictionary(uiLanguage);
 
+  const applyProfilePreferences = useCallback(
+    (prefs: { preferredLanguage: SupportedUiLanguage; defaultProjectType: ProjectType }) => {
+      setUiLanguage(prefs.preferredLanguage);
+      setProjectType(prefs.defaultProjectType);
+    },
+    []
+  );
+
+  const {
+    user,
+    authReady,
+    profile,
+    setProfile,
+    avatarUrl,
+    setAvatarUrl,
+    showOnboarding,
+    setShowOnboarding,
+    projects,
+    setProjects,
+    projectsLoading,
+    refreshProjects,
+  } = useAuthAndProfile({
+    initialUiLanguage: uiLanguage,
+    initialProjectType: projectType,
+    onApplyProfilePreferences: applyProfilePreferences,
+  });
+
+  const handleCancelAiAssist = useCallback(() => {
+    if (aiAbortControllerRef.current) {
+      aiAbortControllerRef.current.abort();
+      aiAbortControllerRef.current = null;
+    }
+    setAiLoading(false);
+    setShowAiConsent(false);
+  }, []);
+
+  const handleCancelScopeDriftAi = useCallback(() => {
+    if (scopeDriftAbortControllerRef.current) {
+      scopeDriftAbortControllerRef.current.abort();
+      scopeDriftAbortControllerRef.current = null;
+    }
+    setScopeDriftAiLoading(false);
+  }, []);
+
+  // Cancel active AI requests if the user leaves the relevant workspace view or unmounts
+  useEffect(() => {
+    if (activeView !== 'analyse' && aiAbortControllerRef.current) {
+      aiAbortControllerRef.current.abort();
+      aiAbortControllerRef.current = null;
+      setAiLoading(false);
+      setShowAiConsent(false);
+    }
+    if (activeView !== 'scope_drift' && scopeDriftAbortControllerRef.current) {
+      scopeDriftAbortControllerRef.current.abort();
+      scopeDriftAbortControllerRef.current = null;
+      setScopeDriftAiLoading(false);
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    return () => {
+      aiAbortControllerRef.current?.abort();
+      scopeDriftAbortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const resetAllWorkspaceState = useCallback(
+    (clearUrl = true) => {
+      aiAbortControllerRef.current?.abort();
+      aiAbortControllerRef.current = null;
+      scopeDriftAbortControllerRef.current?.abort();
+      scopeDriftAbortControllerRef.current = null;
+      setAiLoading(false);
+      setScopeDriftAiLoading(false);
+      setRawText('');
+      setAnalysis(null);
+      setSelectedRequirementId(null);
+      setValidationError(null);
+      setAiError(null);
+      setAiBudgetNotice(null);
+      setScopeDriftAiNotice(null);
+      setIsExampleLoaded(false);
+      setIsEditingOriginal(false);
+      setEnhanceWithAi(false);
+      setActiveProjectId(null);
+      setActiveProjectTitle('');
+      setActiveProjectStatus('draft');
+      setActiveProjectVersion(1);
+      setLastSyncedFingerprint(null);
+      setPersistedHistoryEvents([]);
+      setPendingDecisionEvents([]);
+      setScopeDriftMessage('');
+      setShowSaveModal(false);
+      setShowAiConsent(false);
+      setSaveError(null);
+      setProjectUrlError(null);
+      setMobilePane('input');
+      if (clearUrl) {
+        syncProjectUrlParam(null);
+      }
+    },
+    [syncProjectUrlParam]
+  );
+
+  // Strict account isolation: wipe active workspace whenever signed-in UID changes or signs out
+  useEffect(() => {
+    if (!authReady) return;
+    const currentUid = user?.uid ?? null;
+    if (prevAuthUidRef.current !== undefined && prevAuthUidRef.current !== currentUid) {
+      resetAllWorkspaceState(true);
+      handledUrlProjectKeyRef.current = null;
+      initialRequestedProjectRef.current = null;
+    }
+    prevAuthUidRef.current = currentUid;
+  }, [authReady, user?.uid, resetAllWorkspaceState]);
+
   // Apply light/dark class on <html>
   useEffect(() => {
-    window.localStorage.setItem('briefready_theme', themeMode);
+    safeSetStorageItem('briefready_theme', themeMode);
     const applyTheme = () => {
       const prefersDark =
         typeof window !== 'undefined' &&
@@ -309,78 +393,18 @@ function WorkspaceApp() {
     return () => media.removeEventListener('change', listener);
   }, [themeMode]);
 
+  // Apply sidebar theme attribute on <html>
+  useEffect(() => {
+    setStoredSidebarTheme(sidebarTheme);
+    document.documentElement.setAttribute('data-sidebar-theme', sidebarTheme);
+  }, [sidebarTheme]);
+
   // Apply language & RTL direction
   useEffect(() => {
-    window.localStorage.setItem('briefready_lang', uiLanguage);
+    safeSetStorageItem('briefready_lang', uiLanguage);
     document.documentElement.lang = uiLanguage;
     document.documentElement.dir = getTextDirection(uiLanguage);
   }, [uiLanguage]);
-
-  // Startup Firestore connectivity check
-  useEffect(() => {
-    void testFirestoreConnection();
-  }, []);
-
-  const refreshProjects = useCallback(async (uid: string) => {
-    setProjectsLoading(true);
-    try {
-      const list = await listUserProjects(uid);
-      setProjects(list);
-    } catch (err) {
-      console.error('Failed to load projects:', err);
-    } finally {
-      setProjectsLoading(false);
-    }
-  }, []);
-
-  // Auth listener
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      setUser(currentUser);
-      setAuthReady(true);
-      if (currentUser) {
-        try {
-          const existingProfile = await getUserProfile(currentUser.uid);
-          if (existingProfile) {
-            setProfile(existingProfile);
-            setUiLanguage(existingProfile.preferredLanguage);
-            setProjectType(existingProfile.defaultProjectType);
-            setAvatarUrl(
-              existingProfile.photoUrl ??
-                currentUser.photoURL ??
-                getLocalAvatarFallback(currentUser.uid)
-            );
-          } else {
-            const draftProfile: UserProfile = {
-              uid: currentUser.uid,
-              displayName: currentUser.displayName || 'BriefReady User',
-              email: currentUser.email || '',
-              preferredLanguage: uiLanguage,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-              professionalRole: 'Freelancer',
-              defaultProjectType: projectType,
-              photoUrl: currentUser.photoURL ?? null,
-              onboardingCompleted: false,
-            };
-            setProfile(draftProfile);
-            setAvatarUrl(currentUser.photoURL ?? getLocalAvatarFallback(currentUser.uid));
-            if (currentUser.emailVerified) {
-              setShowOnboarding(true);
-            }
-          }
-          await refreshProjects(currentUser.uid);
-        } catch (err) {
-          console.error('Profile initialization note:', err);
-        }
-      } else {
-        setProfile(null);
-        setAvatarUrl(null);
-        setProjects([]);
-        setShowOnboarding(false);
-      }
-    });
-    return unsubscribe;
-  }, [refreshProjects]);
 
   const showToast = (msg: string) => {
     setBannerMessage(msg);
@@ -388,52 +412,95 @@ function WorkspaceApp() {
   };
 
   // Run local browser-first analysis (zero network calls)
-  const executeLocalAnalysis = useCallback((): AnalysisState | null => {
-    setValidationError(null);
-    setAiError(null);
+  const executeLocalAnalysis = useCallback(
+    async (manualLanguageOverride = false): Promise<AnalysisState | null> => {
+      if (inFlightOpsRef.current.has('local_analysis')) return null;
+      setValidationError(null);
+      setAiError(null);
 
-    const trimmed = rawText.trim();
-    if (!trimmed) {
-      setValidationError(dict.input.emptyError);
-      return null;
-    }
-    if (rawText.length > AI_CONFIG.maxInputChars) {
-      setValidationError(dict.input.tooLongError);
-      return null;
-    }
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        setValidationError(dict.input.emptyError);
+        setInputFocusNonce((n) => n + 1);
+        return null;
+      }
+      if (rawText.length > AI_CONFIG.maxInputChars) {
+        setValidationError(dict.input.tooLongError);
+        setInputFocusNonce((n) => n + 1);
+        return null;
+      }
 
-    const result = runLocalAnalysisPipeline({
-      originalText: rawText,
-      projectType,
-      sourceLanguage,
-      outputLanguage,
-      previousState: analysis ?? undefined,
-    });
+      inFlightOpsRef.current.add('local_analysis');
+      setLocalAnalysing(true);
+      const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      try {
+        const result = await runLocalAnalysisAsync({
+          originalText: rawText,
+          projectType,
+          sourceLanguage,
+          outputLanguage,
+          manualLanguageOverride,
+          previousState: analysis ?? undefined,
+        });
+        const endMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const durationMs = Math.max(0, Math.round((endMs - startMs) * 10) / 10);
 
-    const analyseEvent = makeDecisionEvent(
-      activeProjectId,
-      'request_analysed',
-      'system',
-      `Ran deterministic scope verification (${result.requirements.filter((r) => !r.dismissed && r.classification === 'confirmed').length} confirmed, ${result.questions.filter((q) => q.status === 'open').length} open questions)`
+        const analyseEvent = makeDecisionEvent(
+          activeProjectId,
+          'request_analysed',
+          'system',
+          result.isUnanalysable
+            ? 'Input flagged as unanalysable — no requirements extracted'
+            : `Ran deterministic scope verification (${result.requirements.filter((r) => !r.dismissed && r.classification === 'confirmed').length} confirmed, ${result.questions.filter((q) => q.status === 'open').length} open questions)`
+        );
+        const enrichedResult: AnalysisState = {
+          ...result,
+          analysisDurationMs: durationMs,
+          manualEstimateMinutes: analysis?.manualEstimateMinutes ?? null,
+          scopeChanges: analysis?.scopeChanges,
+          scopeDriftDraftMessage: analysis?.scopeDriftDraftMessage,
+          approvalSnapshots: analysis?.approvalSnapshots,
+          reviewRequests: analysis?.reviewRequests,
+          scopeVersions: analysis?.scopeVersions,
+          changeRequests: analysis?.changeRequests,
+          activeApprovedVersion: analysis?.activeApprovedVersion,
+          conversationThread: analysis?.conversationThread,
+          decisionEvents: [...(analysis?.decisionEvents ?? []), analyseEvent],
+        };
+
+        setAnalysis(enrichedResult);
+        setPendingDecisionEvents((prev) => [...prev, analyseEvent]);
+        setIsEditingOriginal(false);
+        setMobilePane('review');
+        return enrichedResult;
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Analysis took too long and was stopped. Try splitting a very long request into smaller parts.';
+        setValidationError(message);
+        return null;
+      } finally {
+        inFlightOpsRef.current.delete('local_analysis');
+        setLocalAnalysing(false);
+      }
+    },
+    [rawText, projectType, sourceLanguage, outputLanguage, analysis, activeProjectId, dict]
+  );
+
+  const handleManualEstimateChange = useCallback((minutes: number | null) => {
+    setAnalysis((prev) =>
+      prev
+        ? {
+            ...prev,
+            manualEstimateMinutes: minutes,
+          }
+        : prev
     );
-    const enrichedResult: AnalysisState = {
-      ...result,
-      scopeChanges: analysis?.scopeChanges,
-      scopeDriftDraftMessage: analysis?.scopeDriftDraftMessage,
-      approvalSnapshots: analysis?.approvalSnapshots,
-      reviewRequests: analysis?.reviewRequests,
-      decisionEvents: [...(analysis?.decisionEvents ?? []), analyseEvent],
-    };
+  }, []);
 
-    setAnalysis(enrichedResult);
-    setPendingDecisionEvents((prev) => [...prev, analyseEvent]);
-    setIsEditingOriginal(false);
-    setMobilePane('review');
-    return enrichedResult;
-  }, [rawText, projectType, sourceLanguage, outputLanguage, analysis, activeProjectId, dict]);
-
-  const handleAnalyseClick = () => {
-    const localResult = executeLocalAnalysis();
+  const handleAnalyseClick = async () => {
+    const localResult = await executeLocalAnalysis();
     if (!localResult) return;
 
     if (enhanceWithAi) {
@@ -446,113 +513,126 @@ function WorkspaceApp() {
 
   // Opt-in server-side Gemini AI Assist after explicit user consent
   const handleConfirmSendToAi = async () => {
-    const baseState = analysis ?? executeLocalAnalysis();
-    if (!baseState) return;
-    if (!user) {
-      setShowAiConsent(false);
-      return;
-    }
-
-    setAiLoading(true);
-    setAiError(null);
-    setAiBudgetNotice(null);
-
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      try {
-        const idToken = await user.getIdToken();
-        headers['Authorization'] = `Bearer ${idToken}`;
-      } catch {
-        // Proceed without token; server will reject cleanly with 401 SIGN_IN_REQUIRED
-      }
-
-      const response = await fetch('/api/ai-assist', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          text: baseState.originalText,
-          projectType: baseState.projectType,
-          sourceLanguage: baseState.sourceLanguage,
-          outputLanguage: baseState.outputLanguage,
-          consentConfirmed: true,
-        }),
-      });
-
-      const json = await response.json().catch(() => null);
-      if (!response.ok || !json || !json.ok) {
-        if (response.status === 503 || json?.code === 'AI_BUDGET_REACHED') {
-          setAiBudgetNotice(
-            json?.message || 'AI assistance is paused for today. The rule-based analysis still works.'
-          );
-          return;
-        }
-        if (response.status === 401 && json?.code === 'SIGN_IN_REQUIRED') {
-          showToast(
-            json?.message || 'Sign in to use AI assistance. The rule-based analysis works without an account.'
-          );
-          return;
-        }
-        const msg =
-          json?.message || 'AI assist could not be completed due to a network or server error.';
-        const nextStep =
-          json?.nextStep ||
-          'Your browser-based deterministic results remain intact and ready to edit.';
-        setAiError(`${msg} ${nextStep}`);
+    await runSingleFlight('ai_assist', async () => {
+      const baseState = analysis ?? (await executeLocalAnalysis());
+      if (!baseState) return;
+      if (!user) {
+        setShowAiConsent(false);
         return;
       }
 
-      const merged = mergeVerifiedAiResults(baseState, {
-        requirements: json.data.requirements,
-        questions: json.data.questions,
-        contradictions: json.data.contradictions,
-      });
+      const controller = new AbortController();
+      aiAbortControllerRef.current?.abort();
+      aiAbortControllerRef.current = controller;
 
-      const aiEvent = makeDecisionEvent(
-        activeProjectId,
-        'request_analysed',
-        'ai_assistant',
-        `Verified optional AI assist (${json.data.requirements.length} candidate items checked against source quotes)`
-      );
-      setAnalysis({
-        ...merged,
-        decisionEvents: [...(merged.decisionEvents ?? []), aiEvent],
-      });
-      setPendingDecisionEvents((prev) => [...prev, aiEvent]);
-      showToast(
-        `AI assist verified and merged (${json.data.requirements.length} items checked against original quotes).`
-      );
-    } catch {
-      setAiError(
-        'Could not reach the AI assist service. Your browser-based deterministic results remain intact.'
-      );
-    } finally {
-      setAiLoading(false);
-      setShowAiConsent(false);
-      setEnhanceWithAi(false);
-    }
+      setAiLoading(true);
+      setAiError(null);
+      setAiBudgetNotice(null);
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        try {
+          const idToken = await user.getIdToken();
+          headers['Authorization'] = `Bearer ${idToken}`;
+        } catch {
+          // Proceed without token; server will reject cleanly with 401 SIGN_IN_REQUIRED
+        }
+        const appCheckToken = await getOptionalAppCheckToken();
+        if (appCheckToken) {
+          headers['X-Firebase-AppCheck'] = appCheckToken;
+        }
+
+        const response = await fetch('/api/ai-assist', {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            text: baseState.originalText,
+            projectType: baseState.projectType,
+            sourceLanguage: baseState.sourceLanguage,
+            outputLanguage: baseState.outputLanguage,
+            consentConfirmed: true,
+          }),
+        });
+
+        const json = await response.json().catch(() => null);
+        if (!response.ok || !json || !json.ok) {
+          if (json?.code === 'AI_CANCELLED') {
+            showToast('AI enhancement cancelled. Deterministic results are preserved.');
+            return;
+          }
+          if (response.status === 413) {
+            setAiError(
+              json?.message ||
+                'The request exceeded the maximum size accepted by the server. Deterministic results remain ready.'
+            );
+            return;
+          }
+          if (json?.code === 'AI_BUDGET_REACHED') {
+            setAiBudgetNotice(
+              json?.message || 'AI assistance is paused for today. The rule-based analysis still works.'
+            );
+            return;
+          }
+          if (response.status === 401 && json?.code === 'SIGN_IN_REQUIRED') {
+            showToast(
+              json?.message || 'Sign in to use AI assistance. The rule-based analysis works without an account.'
+            );
+            return;
+          }
+          const msg =
+            json?.message ||
+            'AI enhancement is temporarily unavailable. Deterministic results are preserved.';
+          const nextStep =
+            json?.nextStep ||
+            'Your browser-based deterministic results remain intact and ready to edit.';
+          setAiError(msg === nextStep || msg.includes('Deterministic') ? msg : `${msg} ${nextStep}`);
+          return;
+        }
+
+        const merged = mergeVerifiedAiResults(baseState, {
+          requirements: json.data.requirements,
+          questions: json.data.questions,
+          contradictions: json.data.contradictions,
+        });
+
+        const aiEvent = makeDecisionEvent(
+          activeProjectId,
+          'request_analysed',
+          'ai_assistant',
+          `Verified optional AI assist (${json.data.requirements.length} candidate items checked against source quotes)`
+        );
+        setAnalysis({
+          ...merged,
+          decisionEvents: [...(merged.decisionEvents ?? []), aiEvent],
+        });
+        setPendingDecisionEvents((prev) => [...prev, aiEvent]);
+        showToast(
+          `AI assist verified and merged (${json.data.requirements.length} items checked against original quotes).`
+        );
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          showToast('AI enhancement cancelled. Deterministic results are preserved.');
+          return;
+        }
+        setAiError(
+          'AI enhancement is temporarily unavailable due to a network error. Your browser-based deterministic results remain intact.'
+        );
+      } finally {
+        if (aiAbortControllerRef.current === controller) {
+          aiAbortControllerRef.current = null;
+        }
+        setAiLoading(false);
+        setShowAiConsent(false);
+        setEnhanceWithAi(false);
+      }
+    });
   };
 
   const handleClear = () => {
-    setRawText('');
-    setAnalysis(null);
-    setSelectedRequirementId(null);
-    setValidationError(null);
-    setAiError(null);
-    setAiBudgetNotice(null);
-    setIsExampleLoaded(false);
-    setIsEditingOriginal(false);
-    setEnhanceWithAi(false);
-    setActiveProjectId(null);
-    setActiveProjectTitle('');
-    setActiveProjectStatus('draft');
-    setActiveProjectVersion(1);
-    setLastSyncedFingerprint(null);
-    setPersistedHistoryEvents([]);
-    setPendingDecisionEvents([]);
-    setScopeDriftMessage('');
-    setMobilePane('input');
+    resetAllWorkspaceState(true);
   };
 
   const handleLoadExample = (key: keyof typeof EXAMPLE_REQUESTS) => {
@@ -1133,100 +1213,140 @@ function WorkspaceApp() {
 
   // Scope Drift Comparison & Decision Handlers
   const handleCompareScopeDrift = async (newMessage: string, useAiAssist: boolean) => {
-    if (!analysis) return;
-    setScopeDriftMessage(newMessage);
+    if (!analysis || !newMessage.trim() || newMessage.length > AI_CONFIG.maxInputChars) return;
+    await runSingleFlight('scope_drift', async () => {
+      setScopeDriftMessage(newMessage);
 
-    const baseline = resolveScopeDriftBaseline(analysis);
-    let detected = detectScopeDrift({
-      baselineRequirements: baseline.baselineRequirements,
-      baselineOriginalText: baseline.baselineOriginalText,
-      newMessage,
-      projectType: analysis.projectType,
-      sourceLanguage: analysis.sourceLanguage,
-      existingChanges: analysis.scopeChanges ?? [],
-    });
+      const baseline = resolveScopeDriftBaseline(analysis);
+      let detected = detectScopeDrift({
+        baselineRequirements: baseline.baselineRequirements,
+        baselineOriginalText: baseline.baselineOriginalText,
+        newMessage,
+        projectType: analysis.projectType,
+        sourceLanguage: analysis.sourceLanguage,
+        existingChanges: analysis.scopeChanges ?? [],
+      });
 
-    let actor: ActorType = 'system';
-    if (useAiAssist && user) {
-      setScopeDriftAiLoading(true);
-      setAiBudgetNotice(null);
-      try {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      // Immediately render deterministic comparison results before any optional AI call
+      setAnalysis((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scopeDriftDraftMessage: newMessage,
+          scopeChanges: detected,
+        };
+      });
+
+      let actor: ActorType = 'system';
+      setScopeDriftAiNotice(null);
+      if (useAiAssist && user) {
+        const controller = new AbortController();
+        scopeDriftAbortControllerRef.current?.abort();
+        scopeDriftAbortControllerRef.current = controller;
+
+        setScopeDriftAiLoading(true);
+        setAiBudgetNotice(null);
         try {
-          const idToken = await user.getIdToken();
-          headers['Authorization'] = `Bearer ${idToken}`;
-        } catch {
-          // Proceed; server rejects unverified tokens cleanly
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          try {
+            const idToken = await user.getIdToken();
+            headers['Authorization'] = `Bearer ${idToken}`;
+          } catch {
+            // Proceed; server rejects unverified tokens cleanly
+          }
+          const appCheckToken = await getOptionalAppCheckToken();
+          if (appCheckToken) {
+            headers['X-Firebase-AppCheck'] = appCheckToken;
+          }
+          const response = await fetch('/api/scope-drift-assist', {
+            method: 'POST',
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+              baselineRequirements: baseline.baselineRequirements.slice(0, 120).map((r) => ({
+                id: r.id.slice(0, 128),
+                description: r.description.slice(0, 400),
+                category: r.category.slice(0, 40),
+                quote: r.quote ? r.quote.slice(0, 600) : null,
+              })),
+              newMessage: newMessage.slice(0, AI_CONFIG.maxInputChars),
+              consentConfirmed: true,
+            }),
+          });
+          const json = await response.json().catch(() => null);
+          if (response.ok && json?.ok && Array.isArray(json.data?.changes)) {
+            detected = mergeVerifiedScopeDriftAiResults(detected, json.data.changes);
+            actor = 'ai_assistant';
+            showToast(
+              `Scope drift comparison verified (${detected.length} change item(s) ready for review).`
+            );
+          } else if (json?.code === 'AI_CANCELLED') {
+            showToast('AI scope drift comparison cancelled. Deterministic results are shown.');
+          } else if (response.status === 413) {
+            const msg =
+              json?.message || 'Payload exceeded server limit — deterministic rule comparison results shown.';
+            setScopeDriftAiNotice(msg);
+            showToast(msg);
+          } else if (json?.code === 'AI_BUDGET_REACHED') {
+            setAiBudgetNotice(
+              json?.message || 'AI assistance is paused for today. The rule-based analysis still works.'
+            );
+          } else {
+            const msg =
+              json?.message ||
+              'AI drift assist is temporarily unavailable — deterministic rule comparison results are preserved.';
+            setScopeDriftAiNotice(msg);
+            showToast(msg);
+          }
+        } catch (err) {
+          if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            showToast('AI scope drift comparison cancelled. Deterministic results are shown.');
+          } else {
+            const msg =
+              'AI drift assist is temporarily unavailable due to a network error — deterministic results are preserved.';
+            setScopeDriftAiNotice(msg);
+            showToast(msg);
+          }
+        } finally {
+          if (scopeDriftAbortControllerRef.current === controller) {
+            scopeDriftAbortControllerRef.current = null;
+          }
+          setScopeDriftAiLoading(false);
         }
-        const response = await fetch('/api/scope-drift-assist', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            baselineRequirements: baseline.baselineRequirements.slice(0, 120).map((r) => ({
-              id: r.id.slice(0, 128),
-              description: r.description.slice(0, 400),
-              category: r.category.slice(0, 40),
-              quote: r.quote ? r.quote.slice(0, 600) : null,
-            })),
-            newMessage: newMessage.slice(0, AI_CONFIG.maxInputChars),
-            consentConfirmed: true,
-          }),
-        });
-        const json = await response.json().catch(() => null);
-        if (response.ok && json?.ok && Array.isArray(json.data?.changes)) {
-          detected = mergeVerifiedScopeDriftAiResults(detected, json.data.changes);
-          actor = 'ai_assistant';
-          showToast(
-            `Scope drift comparison verified (${detected.length} change item(s) ready for review).`
-          );
-        } else if (response.status === 503 || json?.code === 'AI_BUDGET_REACHED') {
-          setAiBudgetNotice(
-            json?.message || 'AI assistance is paused for today. The rule-based analysis still works.'
-          );
-        } else {
-          showToast(
-            json?.message ||
-              'AI drift assist unavailable — deterministic rule comparison results shown.'
-          );
-        }
-      } catch {
-        showToast('Network error contacting AI drift assist — deterministic results shown.');
-      } finally {
-        setScopeDriftAiLoading(false);
+      } else {
+        showToast(
+          baseline.isClientApprovedBaseline
+            ? `Compared against Approved Snapshot v${baseline.approvedSnapshotVersion}: ${detected.length} item(s) detected.`
+            : `Detected ${detected.length} scope comparison item(s). Review each decision below.`
+        );
       }
-    } else {
-      showToast(
-        baseline.isClientApprovedBaseline
-          ? `Compared against Approved Snapshot v${baseline.approvedSnapshotVersion}: ${detected.length} item(s) detected.`
-          : `Detected ${detected.length} scope comparison item(s). Review each decision below.`
+
+      const driftEvent = makeDecisionEvent(
+        activeProjectId,
+        'scope_change_detected',
+        actor,
+        `Compared new client message against baseline (${detected.length} item(s) detected)`
       );
-    }
+      setPendingDecisionEvents((prev) => [...prev, driftEvent]);
 
-    const driftEvent = makeDecisionEvent(
-      activeProjectId,
-      'scope_change_detected',
-      actor,
-      `Compared new client message against baseline (${detected.length} item(s) detected)`
-    );
-    setPendingDecisionEvents((prev) => [...prev, driftEvent]);
-
-    setAnalysis((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        scopeDriftDraftMessage: newMessage,
-        scopeChanges: detected,
-        decisionEvents: [...(prev.decisionEvents ?? []), driftEvent],
-        changeLog: [
-          ...prev.changeLog,
-          makeLogEntry(
-            'Scope drift detected',
-            'scopeChanges',
-            String(prev.scopeChanges?.length ?? 0),
-            String(detected.length)
-          ),
-        ],
-      };
+      setAnalysis((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          scopeDriftDraftMessage: newMessage,
+          scopeChanges: detected,
+          decisionEvents: [...(prev.decisionEvents ?? []), driftEvent],
+          changeLog: [
+            ...prev.changeLog,
+            makeLogEntry(
+              'Scope drift detected',
+              'scopeChanges',
+              String(prev.scopeChanges?.length ?? 0),
+              String(detected.length)
+            ),
+          ],
+        };
+      });
     });
   };
 
@@ -1398,99 +1518,112 @@ function WorkspaceApp() {
       ],
     };
 
-    try {
-      await updateSavedProject({
-        projectId: activeProjectId,
-        ownerUid: user.uid,
-        title: projectTitleValue,
-        status: 'ready_for_review',
-        state: updatedState,
-        nextVersion,
-        newDecisionEvents: [...pendingDecisionEvents, approvalReqEvent],
-      });
-    } catch (err) {
-      // Roll back the orphaned public review link if saving the project fails
-      await deleteReviewLinkByHash(tokenHash);
-      throw err;
-    }
+    await runSingleFlight('prepare_review_link', async () => {
+      try {
+        const committedVersion = await updateSavedProject({
+          projectId: activeProjectId,
+          ownerUid: user.uid,
+          title: projectTitleValue,
+          status: 'ready_for_review',
+          state: updatedState,
+          nextVersion,
+          expectedCurrentVersion: activeProjectVersion,
+          newDecisionEvents: [...pendingDecisionEvents, approvalReqEvent],
+        });
 
-    setAnalysis(updatedState);
-    setActiveProjectVersion(nextVersion);
-    setActiveProjectStatus('ready_for_review');
-    setPendingDecisionEvents([]);
-    setLastSyncedFingerprint(
-      buildProjectSyncFingerprint({
-        rawText: updatedState.originalText,
-        projectType: updatedState.projectType,
-        sourceLanguage: updatedState.sourceLanguage,
-        outputLanguage: updatedState.outputLanguage,
-        analysis: updatedState,
-      })
-    );
-    await refreshProjects(user.uid);
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      showToast(`Review link v${nextVersion} created and copied to clipboard.`);
-    } catch {
-      showToast(`Review link v${nextVersion} created and saved.`);
-    }
+        setAnalysis(updatedState);
+        setActiveProjectVersion(committedVersion);
+        setActiveProjectStatus('ready_for_review');
+        setPendingDecisionEvents([]);
+        setLastSyncedFingerprint(
+          buildProjectSyncFingerprint({
+            rawText: updatedState.originalText,
+            projectType: updatedState.projectType,
+            sourceLanguage: updatedState.sourceLanguage,
+            outputLanguage: updatedState.outputLanguage,
+            analysis: updatedState,
+          })
+        );
+        await refreshProjects(user.uid);
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          showToast(`Review link v${committedVersion} created and copied to clipboard.`);
+        } catch {
+          showToast(`Review link v${committedVersion} created and saved.`);
+        }
+      } catch (err) {
+        // Roll back the orphaned public review link if saving the project fails
+        await deleteReviewLinkByHash(tokenHash);
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'Could not save review link. Refresh to sync the latest project state.'
+        );
+      }
+    });
   };
 
   const handleRevokeClientReviewLink = async (request: ReviewRequestRecord) => {
     if (!user || !activeProjectId || !analysis) return;
-    await revokePublicReviewLink(request.tokenHash);
-    const nowIso = new Date().toISOString();
-    const revokeEvent = makeDecisionEvent(
-      activeProjectId,
-      'client_approval_requested',
-      'user',
-      `Revoked client review link v${request.version} (${request.recipientLabel})`,
-      { previousValue: request.status, newValue: 'revoked' }
-    );
-    const nextVersion = activeProjectVersion + 1;
-    const updatedState: AnalysisState = {
-      ...analysis,
-      reviewRequests: (analysis.reviewRequests ?? []).map((r) =>
-        r.id === request.id ? { ...r, status: 'revoked', revokedAt: nowIso } : r
-      ),
-      decisionEvents: [...(analysis.decisionEvents ?? []), revokeEvent],
-    };
-    await updateSavedProject({
-      projectId: activeProjectId,
-      ownerUid: user.uid,
-      title: activeProjectTitle || 'Untitled Project',
-      status: activeProjectStatus,
-      state: updatedState,
-      nextVersion,
-      newDecisionEvents: [revokeEvent],
+    await runSingleFlight(`revoke_link_${request.id}`, async () => {
+      await revokePublicReviewLink(request.tokenHash);
+      const nowIso = new Date().toISOString();
+      const revokeEvent = makeDecisionEvent(
+        activeProjectId,
+        'client_approval_requested',
+        'user',
+        `Revoked client review link v${request.version} (${request.recipientLabel})`,
+        { previousValue: request.status, newValue: 'revoked' }
+      );
+      const nextVersion = activeProjectVersion + 1;
+      const updatedState: AnalysisState = {
+        ...analysis,
+        reviewRequests: (analysis.reviewRequests ?? []).map((r) =>
+          r.id === request.id ? { ...r, status: 'revoked', revokedAt: nowIso } : r
+        ),
+        decisionEvents: [...(analysis.decisionEvents ?? []), revokeEvent],
+      };
+      const committedVersion = await updateSavedProject({
+        projectId: activeProjectId,
+        ownerUid: user.uid,
+        title: activeProjectTitle || 'Untitled Project',
+        status: activeProjectStatus,
+        state: updatedState,
+        nextVersion,
+        newDecisionEvents: [revokeEvent],
+      });
+      setAnalysis(updatedState);
+      setActiveProjectVersion(committedVersion);
+      setLastSyncedFingerprint(
+        buildProjectSyncFingerprint({
+          rawText: updatedState.originalText,
+          projectType: updatedState.projectType,
+          sourceLanguage: updatedState.sourceLanguage,
+          outputLanguage: updatedState.outputLanguage,
+          analysis: updatedState,
+        })
+      );
+      await refreshProjects(user.uid);
+      showToast(`Revoked review link v${request.version}.`);
     });
-    setAnalysis(updatedState);
-    setActiveProjectVersion(nextVersion);
-    setLastSyncedFingerprint(
-      buildProjectSyncFingerprint({
-        rawText: updatedState.originalText,
-        projectType: updatedState.projectType,
-        sourceLanguage: updatedState.sourceLanguage,
-        outputLanguage: updatedState.outputLanguage,
-        analysis: updatedState,
-      })
-    );
-    await refreshProjects(user.uid);
-    showToast(`Revoked review link v${request.version}.`);
   };
 
   const handleSyncClientReviewStatuses = async () => {
     if (!user || !activeProjectId || !analysis) return;
-    const requests = analysis.reviewRequests ?? [];
-    if (requests.length === 0) {
-      showToast('No client review requests exist yet for this project.');
-      return;
-    }
+    await runSingleFlight('sync_client_reviews', async () => {
+      const requests = analysis.reviewRequests ?? [];
+      if (requests.length === 0) {
+        showToast('No client review requests exist yet for this project.');
+        return;
+      }
 
     let changedCount = 0;
     let nextProjectStatus: ProjectStatus = activeProjectStatus;
     const newEvents: ProjectDecisionEvent[] = [];
     const updatedRequests: ReviewRequestRecord[] = [];
+    let currentVersions: ScopeVersion[] = [...(analysis.scopeVersions ?? [])];
+    let currentCrs: ChangeRequestRecord[] = [...(analysis.changeRequests ?? [])];
+    let nextActiveApprovedVersion = analysis.activeApprovedVersion ?? null;
 
     for (const req of requests) {
       try {
@@ -1511,7 +1644,87 @@ function WorkspaceApp() {
             requiresReapproval: remote.status === 'approved' ? false : req.requiresReapproval,
           };
           updatedRequests.push(updatedReq);
-          if (remote.status === 'approved') {
+
+          const linkedCr = req.changeRequestId
+            ? currentCrs.find((c) => c.id === req.changeRequestId)
+            : undefined;
+
+          if (linkedCr && linkedCr.status !== 'approved' && linkedCr.status !== 'rejected') {
+            if (remote.status === 'approved') {
+              const baseVer =
+                currentVersions.find((v) => v.id === linkedCr.baseVersionId) ??
+                getLatestScopeVersion(currentVersions);
+              if (baseVer) {
+                const nextVer = createNextScopeVersion({
+                  parentVersion: baseVer,
+                  changeRequest: linkedCr,
+                  approvedBy: remote.clientName || 'Client',
+                  approvedAt: remote.respondedAt ?? new Date().toISOString(),
+                });
+                await approveChangeRequestAtomically({
+                  projectId: activeProjectId,
+                  ownerUid: user.uid,
+                  changeRequest: linkedCr,
+                  nextScopeVersion: nextVer,
+                  approvedBy: remote.clientName || 'Client',
+                  clientFeedback: remote.clientFeedback,
+                });
+                currentVersions = [...currentVersions, nextVer];
+                nextActiveApprovedVersion = nextVer.version;
+                currentCrs = currentCrs.map((c) =>
+                  c.id === linkedCr.id
+                    ? {
+                        ...c,
+                        status: 'approved',
+                        decidedAt: nextVer.approvedAt,
+                        decidedBy: remote.clientName || 'Client',
+                        clientFeedback: remote.clientFeedback,
+                        resultingVersionId: nextVer.id,
+                        resultingVersion: nextVer.version,
+                      }
+                    : c
+                );
+                nextProjectStatus = 'scope_confirmed';
+                newEvents.push(
+                  makeDecisionEvent(
+                    activeProjectId,
+                    'change_request_approved',
+                    'client',
+                    `Client approved Change Request "${linkedCr.title}" -> Scope v${nextVer.version}`,
+                    { previousValue: `v${linkedCr.baseVersion}`, newValue: `v${nextVer.version}` }
+                  )
+                );
+              }
+            } else if (remote.status === 'changes_requested') {
+              await rejectChangeRequestTransaction({
+                projectId: activeProjectId,
+                ownerUid: user.uid,
+                changeRequest: linkedCr,
+                rejectedBy: remote.clientName || 'Client',
+                clientFeedback: remote.clientFeedback,
+              });
+              currentCrs = currentCrs.map((c) =>
+                c.id === linkedCr.id
+                  ? {
+                      ...c,
+                      status: 'rejected',
+                      decidedAt: remote.respondedAt ?? new Date().toISOString(),
+                      decidedBy: remote.clientName || 'Client',
+                      clientFeedback: remote.clientFeedback,
+                    }
+                  : c
+              );
+              newEvents.push(
+                makeDecisionEvent(
+                  activeProjectId,
+                  'change_request_rejected',
+                  'client',
+                  `Client rejected Change Request "${linkedCr.title}" — baseline v${linkedCr.baseVersion} unchanged`,
+                  { previousValue: linkedCr.status, newValue: 'rejected' }
+                )
+              );
+            }
+          } else if (remote.status === 'approved') {
             nextProjectStatus = 'scope_confirmed';
             newEvents.push(
               makeDecisionEvent(
@@ -1550,11 +1763,14 @@ function WorkspaceApp() {
     const nextVersion = activeProjectVersion + 1;
     const updatedState: AnalysisState = {
       ...analysis,
+      scopeVersions: currentVersions,
+      changeRequests: currentCrs,
+      activeApprovedVersion: nextActiveApprovedVersion,
       reviewRequests: updatedRequests,
       decisionEvents: [...(analysis.decisionEvents ?? []), ...newEvents],
     };
 
-    await updateSavedProject({
+    const committedVersion = await updateSavedProject({
       projectId: activeProjectId,
       ownerUid: user.uid,
       title: activeProjectTitle || 'Untitled Project',
@@ -1565,7 +1781,7 @@ function WorkspaceApp() {
     });
     setAnalysis(updatedState);
     setActiveProjectStatus(nextProjectStatus);
-    setActiveProjectVersion(nextVersion);
+    setActiveProjectVersion(committedVersion);
     setLastSyncedFingerprint(
       buildProjectSyncFingerprint({
         rawText: updatedState.originalText,
@@ -1577,6 +1793,516 @@ function WorkspaceApp() {
     );
     await refreshProjects(user.uid);
     showToast(`Synced ${changedCount} client review response(s).`);
+    });
+  };
+
+  // Round 3 Handlers: Conversation Intelligence & Versioned Scope Control
+  const handleUpdateConversationThread = (nextThread: ConversationThread) => {
+    const convEvent = makeDecisionEvent(
+      activeProjectId,
+      'conversation_analysed',
+      'system',
+      `Analysed conversation thread (${nextThread.messages.length} message(s), ${nextThread.decisions.length} decision(s))`
+    );
+    setPendingDecisionEvents((prev) => [...prev, convEvent]);
+
+    setAnalysis((prev) => {
+      if (prev) {
+        return {
+          ...prev,
+          conversationThread: nextThread,
+          decisionEvents: [...(prev.decisionEvents ?? []), convEvent],
+        };
+      }
+      const combinedText =
+        nextThread.messages.map((m) => `${m.sender}: ${m.text}`).join('\n') ||
+        'Conversation thread';
+      const base = runLocalAnalysisPipeline({
+        originalText: combinedText,
+        projectType,
+        sourceLanguage,
+        outputLanguage,
+      });
+      setRawText(combinedText);
+      return {
+        ...base,
+        conversationThread: nextThread,
+        decisionEvents: [convEvent],
+      };
+    });
+
+    if (activeProjectId && user?.emailVerified) {
+      void saveConversationThreadDoc({
+        projectId: activeProjectId,
+        ownerUid: user.uid,
+        thread: nextThread,
+      }).catch(() => undefined);
+    }
+  };
+
+  const handleApplyConversationToBrief = (thread: ConversationThread) => {
+    const { requirements, questions } = convertThreadDecisionsToRequirements(thread);
+    const combinedText = thread.messages.map((m) => `${m.sender}: ${m.text}`).join('\n');
+    const briefEvent = makeDecisionEvent(
+      activeProjectId,
+      'brief_updated',
+      'user',
+      `Synced ${requirements.length} thread decisions into active working brief`
+    );
+    setPendingDecisionEvents((prev) => [...prev, briefEvent]);
+
+    if (!rawText.trim() && combinedText.trim()) {
+      setRawText(combinedText);
+    }
+
+    setAnalysis((prev) => {
+      const base: AnalysisState =
+        prev ??
+        runLocalAnalysisPipeline({
+          originalText: combinedText,
+          projectType,
+          sourceLanguage,
+          outputLanguage,
+        });
+
+      return recalculateAnalysis(
+        {
+          ...base,
+          originalText: base.originalText || combinedText,
+          requirements,
+          questions,
+          conversationThread: thread,
+          decisionEvents: [...(base.decisionEvents ?? []), briefEvent],
+        },
+        'Synced conversation thread decisions to working brief'
+      );
+    });
+    setActiveView('analyse');
+    setMobilePane('review');
+    showToast(`Synced ${requirements.length} thread decision(s) to the working brief.`);
+  };
+
+  const handleLockInitialScopeVersion = async (approvedBy: string) => {
+    if (!analysis) return;
+    await runSingleFlight('lock_v1', async () => {
+      const v1 = createInitialScopeVersion({
+        projectId: activeProjectId ?? 'local',
+        title: activeProjectTitle || 'Untitled Project',
+        analysis,
+        approvedBy,
+      });
+      const ev = makeDecisionEvent(
+        activeProjectId,
+        'scope_version_created',
+        'user',
+        `Locked immutable Scope Baseline v1.0 (${approvedBy})`,
+        { newValue: 'v1.0' }
+      );
+      if (activeProjectId && user?.emailVerified) {
+        try {
+          await commitImmutableScopeVersionTransaction({
+            projectId: activeProjectId,
+            ownerUid: user.uid,
+            scopeVersion: v1,
+          });
+          await refreshProjects(user.uid);
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('CONFLICT:')) {
+            await refreshProjects(user.uid);
+          }
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Scope baseline v1.0 is already locked.'
+          );
+          return;
+        }
+      } else {
+        setPendingDecisionEvents((prev) => [...prev, ev]);
+      }
+      setAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeVersions: [...(prev.scopeVersions ?? []), v1],
+              activeApprovedVersion: v1.version,
+              decisionEvents: [...(prev.decisionEvents ?? []), ev],
+            }
+          : prev
+      );
+      setActiveProjectStatus('scope_confirmed');
+      showToast('Locked immutable Scope Baseline v1.0.');
+    });
+  };
+
+  const createChangeRequestInternal = async (params: {
+    title: string;
+    proposedChange: string;
+    classification: ScopeDriftClassification;
+    originalQuote: string | null;
+    baselineQuote?: string | null;
+    baselineDescription?: string | null;
+    supportingExplanation: string;
+    sourceScopeChangeId?: string | null;
+    extraHours?: number | null;
+    hourlyRate?: number | null;
+    rateCurrency?: string;
+  }) => {
+    if (!analysis) return;
+    await runSingleFlight('create_cr', async () => {
+      let currentVersions = analysis.scopeVersions ?? [];
+      let latestVer = getLatestScopeVersion(currentVersions);
+
+      if (!latestVer) {
+        latestVer = createInitialScopeVersion({
+          projectId: activeProjectId ?? 'local',
+          title: activeProjectTitle || 'Untitled Project',
+          analysis,
+          approvedBy: 'Freelancer Baseline Lock',
+        });
+        if (activeProjectId && user?.emailVerified) {
+          try {
+            await commitImmutableScopeVersionTransaction({
+              projectId: activeProjectId,
+              ownerUid: user.uid,
+              scopeVersion: latestVer,
+            });
+          } catch (err) {
+            showToast(
+              err instanceof Error
+                ? err.message
+                : 'Could not lock initial baseline before creating Change Request.'
+            );
+            return;
+          }
+        }
+        currentVersions = [latestVer];
+      }
+
+      const impact = assessChangeImpact({
+        classification: params.classification,
+        proposedDescription: params.proposedChange,
+        newQuote: params.originalQuote,
+        baselineQuote: params.baselineQuote,
+        baselineRequirements: latestVer.requirements,
+      });
+
+      const cr = createChangeRequestRecord({
+        projectId: activeProjectId ?? 'local',
+        baseVersion: latestVer,
+        title: params.title,
+        proposedChange: params.proposedChange,
+        driftClassification: params.classification,
+        originalQuote: params.originalQuote,
+        baselineQuote: params.baselineQuote,
+        baselineDescription: params.baselineDescription,
+        impactAssessment: impact,
+        supportingExplanation: params.supportingExplanation,
+        sourceScopeChangeId: params.sourceScopeChangeId,
+        extraHours: params.extraHours,
+        hourlyRate: params.hourlyRate,
+        rateCurrency: params.rateCurrency,
+      });
+
+      if (activeProjectId && user?.emailVerified) {
+        await saveChangeRequestDoc({
+          projectId: activeProjectId,
+          ownerUid: user.uid,
+          changeRequest: cr,
+        });
+      }
+
+      const ev = makeDecisionEvent(
+        activeProjectId,
+        'change_request_created',
+        'user',
+        `Created Change Request "${cr.title}" (v${cr.baseVersion} -> v${cr.targetProposedVersion})`,
+        { newValue: cr.id }
+      );
+      setPendingDecisionEvents((prev) => [...prev, ev]);
+
+      setAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeVersions: currentVersions,
+              activeApprovedVersion: latestVer?.version ?? prev.activeApprovedVersion,
+              changeRequests: [cr, ...(prev.changeRequests ?? [])],
+              decisionEvents: [...(prev.decisionEvents ?? []), ev],
+            }
+          : prev
+      );
+      setActiveView('scope_versions');
+      showToast(`Created Change Request targeting v${cr.targetProposedVersion}.`);
+    });
+  };
+
+  const handleGenerateChangeRequestReviewLink = async (
+    crId: string,
+    recipientLabel: string,
+    expiresInDays: number
+  ) => {
+    if (!user?.emailVerified || !activeProjectId || !analysis) {
+      showToast('Save the project with a verified account before generating a client sign-off link.');
+      return;
+    }
+    await runSingleFlight(`cr_link_${crId}`, async () => {
+      const cr = (analysis.changeRequests ?? []).find((c) => c.id === crId);
+      const baseVer =
+        (analysis.scopeVersions ?? []).find((v) => v.id === cr?.baseVersionId) ??
+        getLatestScopeVersion(analysis.scopeVersions);
+      if (!cr || !baseVer) return;
+
+      const token = generateReviewToken();
+      const tokenHash = sha256HexSync(token);
+      const shareUrl = `${window.location.origin}/?review=${token}`;
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(
+        Date.now() + Math.max(1, expiresInDays) * 86_400_000
+      ).toISOString();
+      const nextVersion = activeProjectVersion + 1;
+
+      const revReq: ReviewRequestRecord = {
+        id: `rev_cr_${Date.now().toString(36)}`,
+        projectId: activeProjectId,
+        snapshotId: baseVer.id,
+        version: nextVersion,
+        tokenHash,
+        shareUrl,
+        recipientLabel,
+        status: 'awaiting_client_review',
+        createdAt: nowIso,
+        expiresAt,
+        revokedAt: null,
+        respondedAt: null,
+        clientName: null,
+        clientFeedback: null,
+        requiresReapproval: false,
+        changeRequestId: cr.id,
+      };
+
+      const updatedCr: ChangeRequestRecord = {
+        ...cr,
+        status: 'pending_client_approval',
+        reviewTokenHash: tokenHash,
+        shareUrl,
+        recipientLabel,
+        expiresAt,
+        updatedAt: nowIso,
+      };
+
+      await createChangeRequestReviewLink({
+        ownerUid: user.uid,
+        projectId: activeProjectId,
+        projectTitle: activeProjectTitle || 'Untitled Project',
+        baseVersion: baseVer,
+        changeRequest: updatedCr,
+        reviewRequest: revReq,
+        clarityScore: analysis.clarity.score,
+      });
+
+      const ev = makeDecisionEvent(
+        activeProjectId,
+        'client_approval_requested',
+        'user',
+        `Sent Change Request "${cr.title}" link to ${recipientLabel}`,
+        { newValue: cr.id }
+      );
+
+      const updatedState: AnalysisState = {
+        ...analysis,
+        changeRequests: (analysis.changeRequests ?? []).map((item) =>
+          item.id === cr.id ? updatedCr : item
+        ),
+        reviewRequests: [...(analysis.reviewRequests ?? []), revReq],
+        decisionEvents: [...(analysis.decisionEvents ?? []), ev],
+      };
+
+      const committedVersion = await updateSavedProject({
+        projectId: activeProjectId,
+        ownerUid: user.uid,
+        title: activeProjectTitle || 'Untitled Project',
+        status: activeProjectStatus,
+        state: updatedState,
+        nextVersion,
+        newDecisionEvents: [ev],
+      });
+      setAnalysis(updatedState);
+      setActiveProjectVersion(committedVersion);
+      await refreshProjects(user.uid);
+      try {
+        await navigator.clipboard?.writeText(shareUrl);
+        showToast('Client Change Request sign-off link created and copied.');
+      } catch {
+        showToast('Client Change Request sign-off link created.');
+      }
+    });
+  };
+
+  const handleApproveChangeRequestDirect = async (
+    crId: string,
+    approvedBy: string,
+    feedback?: string
+  ) => {
+    if (!analysis) return;
+    await runSingleFlight(`cr_decide_${crId}`, async () => {
+      const cr = (analysis.changeRequests ?? []).find((c) => c.id === crId);
+      const baseVer =
+        (analysis.scopeVersions ?? []).find((v) => v.id === cr?.baseVersionId) ??
+        getLatestScopeVersion(analysis.scopeVersions);
+      if (!cr || !baseVer) return;
+      if (cr.status === 'approved' || cr.status === 'rejected') {
+        showToast(`Change Request is already ${cr.status}.`);
+        return;
+      }
+
+      const nextVer = createNextScopeVersion({
+        parentVersion: baseVer,
+        changeRequest: cr,
+        approvedBy,
+      });
+
+      if (activeProjectId && user?.emailVerified) {
+        try {
+          await approveChangeRequestAtomically({
+            projectId: activeProjectId,
+            ownerUid: user.uid,
+            changeRequest: cr,
+            nextScopeVersion: nextVer,
+            approvedBy,
+            clientFeedback: feedback ?? null,
+          });
+          await refreshProjects(user.uid);
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('CONFLICT:')) {
+            const latest = await loadSavedProjectById(activeProjectId, user.uid).catch(() => null);
+            if (latest) {
+              await handleReopenProject(latest, 'review');
+            }
+          }
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not approve Change Request because another update occurred.'
+          );
+          return;
+        }
+      }
+
+      const evApproved = makeDecisionEvent(
+        activeProjectId,
+        'change_request_approved',
+        'client',
+        `Approved Change Request "${cr.title}" (${approvedBy})`,
+        { previousValue: `v${cr.baseVersion}`, newValue: `v${nextVer.version}` }
+      );
+      const evVersion = makeDecisionEvent(
+        activeProjectId,
+        'scope_version_created',
+        'system',
+        `Created immutable Scope Version v${nextVer.version}`,
+        { previousValue: `v${cr.baseVersion}`, newValue: `v${nextVer.version}` }
+      );
+
+      setAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              scopeVersions: [...(prev.scopeVersions ?? []), nextVer],
+              activeApprovedVersion: nextVer.version,
+              changeRequests: (prev.changeRequests ?? []).map((item) =>
+                item.id === cr.id
+                  ? {
+                      ...item,
+                      status: 'approved',
+                      decidedAt: nextVer.approvedAt,
+                      decidedBy: approvedBy,
+                      clientFeedback: feedback ?? null,
+                      resultingVersionId: nextVer.id,
+                      resultingVersion: nextVer.version,
+                      updatedAt: nextVer.approvedAt,
+                    }
+                  : item
+              ),
+              decisionEvents: [...(prev.decisionEvents ?? []), evApproved, evVersion],
+            }
+          : prev
+      );
+      showToast(`Change Request approved — immutable Scope v${nextVer.version} created.`);
+    });
+  };
+
+  const handleRejectChangeRequest = async (
+    crId: string,
+    rejectedBy: string,
+    feedback?: string
+  ) => {
+    if (!analysis) return;
+    await runSingleFlight(`cr_decide_${crId}`, async () => {
+      const cr = (analysis.changeRequests ?? []).find((c) => c.id === crId);
+      if (!cr) return;
+      if (cr.status === 'approved' || cr.status === 'rejected') {
+        showToast(`Change Request is already ${cr.status}.`);
+        return;
+      }
+
+      if (activeProjectId && user?.emailVerified) {
+        try {
+          await rejectChangeRequestTransaction({
+            projectId: activeProjectId,
+            ownerUid: user.uid,
+            changeRequest: cr,
+            rejectedBy,
+            clientFeedback: feedback ?? null,
+          });
+          await refreshProjects(user.uid);
+        } catch (err) {
+          if (err instanceof Error && err.message.startsWith('CONFLICT:')) {
+            const latest = await loadSavedProjectById(activeProjectId, user.uid).catch(() => null);
+            if (latest) {
+              await handleReopenProject(latest, 'review');
+            }
+          }
+          showToast(
+            err instanceof Error
+              ? err.message
+              : 'Could not reject Change Request because another update occurred.'
+          );
+          return;
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const ev = makeDecisionEvent(
+        activeProjectId,
+        'change_request_rejected',
+        'client',
+        `Rejected Change Request "${cr.title}" (${rejectedBy}) — baseline v${cr.baseVersion} unchanged`,
+        { previousValue: cr.status, newValue: 'rejected' }
+      );
+
+      setAnalysis((prev) =>
+        prev
+          ? {
+              ...prev,
+              changeRequests: (prev.changeRequests ?? []).map((item) =>
+                item.id === cr.id
+                  ? {
+                      ...item,
+                      status: 'rejected',
+                      decidedAt: nowIso,
+                      decidedBy: rejectedBy,
+                      clientFeedback: feedback ?? null,
+                      updatedAt: nowIso,
+                    }
+                  : item
+              ),
+              decisionEvents: [...(prev.decisionEvents ?? []), ev],
+            }
+          : prev
+      );
+      showToast(`Change Request rejected — Scope v${cr.baseVersion} remains unchanged.`);
+    });
   };
 
   // Explicit Save Project to Cloud Firestore
@@ -1605,81 +2331,106 @@ function WorkspaceApp() {
 
   const handleConfirmSaveProject = async (title: string, status: ProjectStatus) => {
     if (!user || !analysis) return;
-    setSavingProject(true);
-    setSaveError(null);
+    await runSingleFlight('save_project', async () => {
+      setSavingProject(true);
+      setSaveError(null);
 
-    try {
-      if (activeProjectId) {
-        if (activeProjectStatus === 'archived' && status === 'archived') {
-          setSaveError(
-            'Archived projects are locked against full edits. Choose an active status (such as Draft or Ready for review) to save changes.'
-          );
-          return;
-        }
-        if (activeProjectStatus === 'archived' && status !== 'archived') {
-          // Firestore Action 1 unarchives status before Action 2 saves full brief edits
-          await renameOrUpdateProjectStatus(activeProjectId, title, status);
+      try {
+        if (activeProjectId) {
+          if (activeProjectStatus === 'archived' && status === 'archived') {
+            setSaveError(
+              'Archived projects are locked against full edits. Choose an active status (such as Draft or Ready for review) to save changes.'
+            );
+            return;
+          }
+          if (activeProjectStatus === 'archived' && status !== 'archived') {
+            // Firestore Action 1 unarchives status before Action 2 saves full brief edits
+            await renameOrUpdateProjectStatus(activeProjectId, title, status);
+            setActiveProjectStatus(status);
+          }
+          const nextVersion = activeProjectVersion + 1;
+          const committedVersion = await updateSavedProject({
+            projectId: activeProjectId,
+            ownerUid: user.uid,
+            title,
+            status,
+            state: analysis,
+            nextVersion,
+            expectedCurrentVersion: activeProjectVersion,
+            newAuditEntries: analysis.changeLog.slice(-5),
+            newDecisionEvents: pendingDecisionEvents,
+          });
+          setActiveProjectTitle(title);
           setActiveProjectStatus(status);
+          setActiveProjectVersion(committedVersion);
+          setPendingDecisionEvents([]);
+          setLastSyncedFingerprint(
+            buildProjectSyncFingerprint({
+              rawText: analysis.originalText,
+              projectType: analysis.projectType,
+              sourceLanguage: analysis.sourceLanguage,
+              outputLanguage: analysis.outputLanguage,
+              analysis,
+            })
+          );
+          syncProjectUrlParam(activeProjectId);
+          showToast(`Project “${title}” updated (v${committedVersion}).`);
+        } else {
+          const newId = await createSavedProject({
+            ownerUid: user.uid,
+            title,
+            status,
+            state: analysis,
+          });
+          setActiveProjectId(newId);
+          setActiveProjectTitle(title);
+          setActiveProjectStatus(status);
+          setActiveProjectVersion(1);
+          setPendingDecisionEvents([]);
+          setLastSyncedFingerprint(
+            buildProjectSyncFingerprint({
+              rawText: analysis.originalText,
+              projectType: analysis.projectType,
+              sourceLanguage: analysis.sourceLanguage,
+              outputLanguage: analysis.outputLanguage,
+              analysis,
+            })
+          );
+          syncProjectUrlParam(newId);
+          showToast(`Project “${title}” saved to your private workspace.`);
         }
-        const nextVersion = activeProjectVersion + 1;
-        await updateSavedProject({
-          projectId: activeProjectId,
-          ownerUid: user.uid,
-          title,
-          status,
-          state: analysis,
-          nextVersion,
-          newAuditEntries: analysis.changeLog.slice(-5),
-          newDecisionEvents: pendingDecisionEvents,
-        });
-        setActiveProjectTitle(title);
-        setActiveProjectStatus(status);
-        setActiveProjectVersion(nextVersion);
-        setPendingDecisionEvents([]);
-        setLastSyncedFingerprint(
-          buildProjectSyncFingerprint({
-            rawText: analysis.originalText,
-            projectType: analysis.projectType,
-            sourceLanguage: analysis.sourceLanguage,
-            outputLanguage: analysis.outputLanguage,
-            analysis,
-          })
-        );
-        showToast(`Project “${title}” updated (v${nextVersion}).`);
-      } else {
-        const newId = await createSavedProject({
-          ownerUid: user.uid,
-          title,
-          status,
-          state: analysis,
-        });
-        setActiveProjectId(newId);
-        setActiveProjectTitle(title);
-        setActiveProjectStatus(status);
-        setActiveProjectVersion(1);
-        setPendingDecisionEvents([]);
-        setLastSyncedFingerprint(
-          buildProjectSyncFingerprint({
-            rawText: analysis.originalText,
-            projectType: analysis.projectType,
-            sourceLanguage: analysis.sourceLanguage,
-            outputLanguage: analysis.outputLanguage,
-            analysis,
-          })
-        );
-        showToast(`Project “${title}” saved to your private workspace.`);
+        setShowSaveModal(false);
+        await refreshProjects(user.uid);
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : '';
+        if (
+          rawMsg.startsWith('VERSION_CONFLICT:') ||
+          rawMsg.startsWith('PERMISSION_DENIED:')
+        ) {
+          setSaveError(rawMsg);
+        } else {
+          let friendly = 'Could not save the project. Check your connection and try again.';
+          try {
+            const parsedErr = JSON.parse(rawMsg) as { error?: string };
+            if (
+              typeof parsedErr?.error === 'string' &&
+              (parsedErr.error.toLowerCase().includes('permission') ||
+                parsedErr.error.includes('PERMISSION_DENIED'))
+            ) {
+              friendly =
+                'Permission denied while saving. Confirm your account is verified and you own this project.';
+            }
+          } catch {
+            if (rawMsg && rawMsg.length <= 200 && !rawMsg.startsWith('{')) {
+              friendly = rawMsg;
+            }
+          }
+          setSaveError(friendly);
+        }
+      } finally {
+        setSavingProject(false);
       }
-      setShowSaveModal(false);
-      await refreshProjects(user.uid);
-    } catch (err) {
-      setSaveError(
-        err instanceof Error
-          ? err.message
-          : 'Could not save the project. Check your connection and try again.'
-      );
-    } finally {
-      setSavingProject(false);
-    }
+    });
   };
 
   // Reopen a saved project with exact highlights, requirements, edits, and history
@@ -1689,11 +2440,15 @@ function WorkspaceApp() {
   ) => {
     let history: ChangeLogEntry[] = [];
     let decisionHistory: ProjectDecisionEvent[] = [];
+    let subVersions: ScopeVersion[] = [];
+    let subCrs: ChangeRequestRecord[] = [];
     if (user) {
       try {
-        [history, decisionHistory] = await Promise.all([
+        [history, decisionHistory, subVersions, subCrs] = await Promise.all([
           listProjectHistory(project.id, user.uid),
           listProjectDecisionHistory(project.id, user.uid),
+          listProjectScopeVersions(project.id, user.uid).catch(() => []),
+          listProjectChangeRequests(project.id, user.uid).catch(() => []),
         ]);
       } catch {
         history = [];
@@ -1708,6 +2463,15 @@ function WorkspaceApp() {
       naDecisions: project.naDecisions,
     });
     const risks = buildActiveRisks(project.requirements, project.questions);
+
+    const hydratedVersions =
+      project.scopeVersions && project.scopeVersions.length > 0
+        ? project.scopeVersions
+        : subVersions;
+    const hydratedCrs =
+      project.changeRequests && project.changeRequests.length > 0
+        ? project.changeRequests
+        : subCrs;
 
     const reopenedAnalysis: AnalysisState = {
       originalText: project.originalText,
@@ -1726,11 +2490,18 @@ function WorkspaceApp() {
       scopeChanges: project.scopeChanges ?? [],
       approvalSnapshots: project.approvalSnapshots ?? [],
       reviewRequests: project.reviewRequests ?? [],
+      scopeVersions: hydratedVersions,
+      changeRequests: hydratedCrs,
+      activeApprovedVersion:
+        project.activeApprovedVersion ?? getLatestScopeVersion(hydratedVersions)?.version ?? null,
+      conversationThread: project.conversationThread ?? null,
       manualBriefOverrides: project.manualBriefOverrides ?? {},
       deliverableChecks: project.deliverableChecks ?? {},
       aiUsed: project.aiUsed,
       aiNotice: null,
       analysedAt: project.updatedAt,
+      analysisDurationMs: project.lastAnalysisDurationMs ?? null,
+      manualEstimateMinutes: project.manualEstimateMinutes ?? null,
     };
 
     setRawText(project.originalText);
@@ -1748,6 +2519,7 @@ function WorkspaceApp() {
     setPendingDecisionEvents([]);
     setScopeDriftMessage('');
     setSelectedRequirementId(null);
+    setProjectUrlError(null);
     setAnalysis(reopenedAnalysis);
     setLastSyncedFingerprint(
       buildProjectSyncFingerprint({
@@ -1758,14 +2530,111 @@ function WorkspaceApp() {
         analysis: reopenedAnalysis,
       })
     );
+    syncProjectUrlParam(project.id);
     setReviewTabRequest({ tab: targetTab, nonce: Date.now() });
     setActiveView('analyse');
     setMobilePane('review');
   };
 
+  // Restore saved project cleanly on browser refresh when ?project=<id> is in URL
+  useEffect(() => {
+    const requestedId = initialRequestedProjectRef.current;
+    if (!authReady || !requestedId) return;
+
+    const handleKey = `${user?.uid ?? 'anon'}:${requestedId}`;
+    if (handledUrlProjectKeyRef.current === handleKey) return;
+    handledUrlProjectKeyRef.current = handleKey;
+
+    if (!user) {
+      setProjectUrlError(
+        'Sign in to reopen the saved project linked in this URL. Temporary analysis mode remains available.'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    setProjectUrlLoading(true);
+    setProjectUrlError(null);
+    void (async () => {
+      try {
+        const loaded = await loadSavedProjectById(requestedId, user.uid);
+        if (cancelled) return;
+        if (!loaded) {
+          setProjectUrlError('The requested saved project could not be found or was deleted.');
+          syncProjectUrlParam(null);
+          return;
+        }
+        await handleReopenProject(loaded);
+      } catch (err) {
+        if (!cancelled) {
+          const rawMsg = err instanceof Error ? err.message : '';
+          let friendly = 'Could not load the requested saved project.';
+          if (rawMsg.startsWith('PERMISSION_DENIED:')) {
+            friendly = rawMsg;
+          } else if (rawMsg.startsWith('{')) {
+            try {
+              const parsedErr = JSON.parse(rawMsg) as { error?: string };
+              if (
+                typeof parsedErr?.error === 'string' &&
+                (parsedErr.error.toLowerCase().includes('permission') ||
+                  parsedErr.error.includes('PERMISSION_DENIED'))
+              ) {
+                friendly = 'PERMISSION_DENIED: You do not have permission to open this project.';
+              }
+            } catch {
+              // Keep generic friendly message
+            }
+          } else if (rawMsg && rawMsg.length <= 200) {
+            friendly = rawMsg;
+          }
+          setProjectUrlError(friendly);
+          syncProjectUrlParam(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setProjectUrlLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user?.uid]);
+
+  const handleImportPortableProject = (data: PortableProjectData) => {
+    const importedAnalysis = portableProjectToAnalysisState(data);
+    setRawText(data.originalText);
+    setProjectType(data.projectType);
+    setSourceLanguage(data.sourceLanguage);
+    setOutputLanguage(data.outputLanguage);
+    setIsExampleLoaded(false);
+    setIsEditingOriginal(false);
+    setEnhanceWithAi(false);
+    setActiveProjectId(null);
+    setActiveProjectTitle(data.title);
+    setActiveProjectStatus(data.status);
+    setActiveProjectVersion(1);
+    setPersistedHistoryEvents([]);
+    setPendingDecisionEvents([]);
+    setLastSyncedFingerprint(null);
+    setScopeDriftMessage('');
+    setSelectedRequirementId(null);
+    syncProjectUrlParam(null);
+    setAnalysis(importedAnalysis);
+    setReviewTabRequest({ tab: 'review', nonce: Date.now() });
+    setActiveView('analyse');
+    setMobilePane('review');
+    showToast(
+      `Imported “${data.title}” into your workspace. Review or click Save to store in your account.`
+    );
+  };
+
   const handleNavigate = (page: WorkspacePageId, anchor?: PrivacyAnchorSection) => {
-    setActiveView(page);
-    if (page === 'privacy' && anchor) {
+    const resolved = resolveNavigationTarget(page);
+    setActiveView(resolved.activePage);
+    if (resolved.activePage === 'privacy' && anchor) {
       setPrivacyAnchor({ section: anchor, nonce: Date.now() });
     }
   };
@@ -1778,61 +2647,10 @@ function WorkspaceApp() {
   };
 
   // Real notifications computed solely from genuine workspace conditions
-  const notifications = useMemo<RealNotificationItem[]>(() => {
-    const items: RealNotificationItem[] = [];
-
-    if (user && !user.emailVerified) {
-      items.push({
-        id: 'notif-verify-email',
-        title: 'Email verification required for cloud saving',
-        detail: 'Verify your email in Privacy & Settings to save projects to Cloud Firestore.',
-        severity: 'warning',
-        targetPage: 'privacy',
-      });
-    }
-
-    if (analysis) {
-      const openBlockers = analysis.questions.filter(
-        (q) => q.status === 'open' && q.priority === 'blocker'
-      );
-      if (openBlockers.length > 0) {
-        items.push({
-          id: 'notif-open-blockers',
-          title: `${openBlockers.length} critical blocker question(s) open`,
-          detail: openBlockers[0].text,
-          severity: 'danger',
-          targetPage: 'radar',
-        });
-      }
-
-      const activeConflicts = analysis.contradictions.filter((c) => !c.dismissed);
-      if (activeConflicts.length > 0) {
-        items.push({
-          id: 'notif-contradictions',
-          title: `${activeConflicts.length} contradiction(s) detected in request`,
-          detail: activeConflicts[0].note,
-          severity: 'warning',
-          targetPage: 'radar',
-        });
-      }
-
-      const pendingReview = analysis.requirements.filter(
-        (r) => !r.dismissed && r.verification === 'needs_review' && !r.userApproved
-      );
-      if (pendingReview.length > 0) {
-        items.push({
-          id: 'notif-needs-review',
-          title: `${pendingReview.length} approximate quote match(es) need review`,
-          detail: pendingReview[0].description,
-          severity: 'info',
-          targetPage: 'analyse',
-          targetRequirementId: pendingReview[0].id,
-        });
-      }
-    }
-
-    return items;
-  }, [user, analysis]);
+  const notifications = useMemo(
+    () => buildWorkspaceNotifications(user, analysis),
+    [user, analysis]
+  );
 
   const isDarkActive =
     themeMode === 'dark' ||
@@ -1840,8 +2658,9 @@ function WorkspaceApp() {
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-color-scheme: dark)').matches);
 
-  const effectiveDisplayName =
-    profile?.displayName || user?.displayName || user?.email?.split('@')[0] || 'Guest Session';
+  const effectiveDisplayName = user
+    ? profile?.displayName?.trim() || user.displayName?.trim() || ''
+    : '';
 
   const currentSyncFingerprint = useMemo(
     () =>
@@ -1878,6 +2697,18 @@ function WorkspaceApp() {
       saveError,
     ]
   );
+
+  // Warn before closing or refreshing a tab when there are unsaved changes
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (cloudSyncInfo.status !== 'unsaved') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [cloudSyncInfo.status]);
 
   const hasBlockingModal =
     showIntro ||
@@ -1923,8 +2754,10 @@ function WorkspaceApp() {
       }
       const title =
         activeProjectTitle || `${projectType.replace('_', ' ')} Scope Brief`;
-      downloadBriefAsPdf({ title, analysis });
-      showToast(`PDF downloaded for “${title}”.`);
+      void import('./engine/pdfExport').then(({ downloadBriefAsPdf }) => {
+        downloadBriefAsPdf({ title, analysis });
+        showToast(`PDF downloaded for “${title}”.`);
+      });
     },
     onToggleSidebar: () => {
       setSidebarCollapsed((c) => !c);
@@ -1961,15 +2794,15 @@ function WorkspaceApp() {
       setEscapeNonce((n) => n + 1);
     },
     onNavigate: (page) => {
-      setActiveView(page);
+      handleNavigate(page);
     },
     onGoChordStateChange: setGoChordActive,
   });
 
   const handleEnterWorkspaceFromIntro = useCallback(
     (options?: { openAuthIfSignedOut?: boolean; openExploreTab?: boolean }) => {
+      safeSetStorageItem(INTRO_SKIPPED_STORAGE_KEY, '1');
       if (typeof window !== 'undefined') {
-        window.localStorage.setItem(INTRO_SKIPPED_STORAGE_KEY, '1');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
       setShowIntro(false);
@@ -2003,22 +2836,22 @@ function WorkspaceApp() {
   if (showIntro) {
     return (
       <MotionConfig reducedMotion="user">
-        <CinematicIntroExperience
-          isSignedIn={Boolean(user)}
-          userDisplayName={effectiveDisplayName}
-          playRevealCurtain={introReplayReveal}
-          onSkipIntro={() => handleEnterWorkspaceFromIntro({ openExploreTab: true })}
-          onGetStarted={() => handleEnterWorkspaceFromIntro({ openAuthIfSignedOut: true })}
-          onExploreWorkspace={() => handleEnterWorkspaceFromIntro({ openExploreTab: true })}
-          onSignIn={() => setShowAuthModal(true)}
-        />
+        <Suspense fallback={<BrandLoadingScreen />}>
+          <CinematicIntroExperience
+            isSignedIn={Boolean(user)}
+            userDisplayName={effectiveDisplayName}
+            playRevealCurtain={introReplayReveal}
+            onSkipIntro={() => handleEnterWorkspaceFromIntro({ openExploreTab: true })}
+            onGetStarted={() => handleEnterWorkspaceFromIntro({ openAuthIfSignedOut: true })}
+            onExploreWorkspace={() => handleEnterWorkspaceFromIntro({ openExploreTab: true })}
+            onSignIn={() => setShowAuthModal(true)}
+          />
+        </Suspense>
         <AuthModal
           open={showAuthModal}
           onClose={() => setShowAuthModal(false)}
           onAuthenticated={() => {
-            if (typeof window !== 'undefined') {
-              window.localStorage.setItem(INTRO_SKIPPED_STORAGE_KEY, '1');
-            }
+            safeSetStorageItem(INTRO_SKIPPED_STORAGE_KEY, '1');
             setShowIntro(false);
             setActiveView('overview');
             showToast('Signed in to BriefReady.');
@@ -2042,6 +2875,7 @@ function WorkspaceApp() {
         onUiLanguageChange={setUiLanguage}
         isDarkActive={isDarkActive}
         onToggleTheme={() => setThemeMode(isDarkActive ? 'light' : 'dark')}
+        sidebarTheme={sidebarTheme}
         projects={projects}
         activeAnalysis={analysis}
         activeProjectTitle={activeProjectTitle}
@@ -2049,10 +2883,14 @@ function WorkspaceApp() {
         onJumpToRequirement={handleJumpToRequirement}
         onOpenAuth={() => setShowAuthModal(true)}
         onSignOut={async () => {
+          resetAllWorkspaceState(true);
+          handledUrlProjectKeyRef.current = null;
+          initialRequestedProjectRef.current = null;
           await signOut(auth);
           showToast('Signed out.');
         }}
         onOpenHelpDocs={() => setShowHelpDocs(true)}
+        onExploreBriefReady={handleReplayIntro}
         onOpenShortcuts={() => setShowShortcutsModal(true)}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed((c) => !c)}
@@ -2071,6 +2909,42 @@ function WorkspaceApp() {
         notifications={notifications}
       >
         <div className="space-y-4">
+          {projectUrlLoading && (
+            <div
+              role="status"
+              className="px-4 py-2.5 rounded-xl bg-[#2563EB]/10 dark:bg-[#2563EB]/20 border border-[#2563EB]/30 text-xs text-[#14243A] dark:text-slate-100"
+            >
+              Restoring saved project from link...
+            </div>
+          )}
+
+          {projectUrlError && (
+            <div
+              role="alert"
+              className="px-4 py-3 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+            >
+              <span>{projectUrlError}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                {!user && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthModal(true)}
+                    className="px-2.5 py-1 rounded-lg bg-[#2563EB] text-white font-semibold"
+                  >
+                    Sign in
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setProjectUrlError(null)}
+                  className="underline"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Global transient banner */}
           {bannerMessage && (
             <div
@@ -2108,482 +2982,112 @@ function WorkspaceApp() {
             </div>
           )}
 
-          {/* PAGE 1: OVERVIEW */}
-          {activeView === 'overview' && (
-            <OverviewView
-              isSignedIn={Boolean(user)}
-              displayName={effectiveDisplayName}
-              profile={profile}
-              projects={projects}
-              activeAnalysis={analysis}
-              activeProjectTitle={activeProjectTitle}
-              onNavigate={(page) => setActiveView(page)}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onLoadSampleAndOpen={handleLoadSampleAndOpen}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onOpenAuth={() => setShowAuthModal(true)}
-            />
-          )}
-
-          {/* PAGE 2: ANALYSE REQUEST (Main Split Workspace) */}
-          {activeView === 'analyse' && (
-            <div className="space-y-5">
-              {/* Standardized Workspace Header */}
-              <div className="rounded-2xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#10243A] dark:text-white">
-                    Create Project Brief
-                  </h1>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <span>{dict.tagline} Never present an assumption as a confirmed requirement.</span>
-                    <span aria-hidden="true">·</span>
-                    <span className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#22D3EE] font-semibold">
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      {activeProjectId
-                        ? 'Saved Project Mode'
-                        : 'Temporary Analysis Mode (local browser rules)'}
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              {/* Clarity Score Bar (shown once an analysis exists) */}
-              {analysis && (
-                <ClarityBar
-                  dict={dict}
-                  clarity={analysis.clarity}
-                  history={analysis.clarityHistory}
-                  onToggleNa={handleToggleNaDecision}
-                />
-              )}
-
-              {/* Mobile Panel Switcher */}
-              {analysis && (
-                <div className="flex lg:hidden items-center gap-1 p-1 bg-[#F5F8FD] dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setMobilePane('input')}
-                    className={`flex-1 py-2 text-xs font-medium rounded-lg transition-colors ${
-                      mobilePane === 'input'
-                        ? 'bg-white dark:bg-[#13325C] text-[#10243A] dark:text-white shadow-xs'
-                        : 'text-[#64748B] dark:text-slate-400'
-                    }`}
-                  >
-                    {dict.input.heading}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMobilePane('review')}
-                    className={`flex-1 py-2 text-xs font-medium rounded-lg transition-colors ${
-                      mobilePane === 'review'
-                        ? 'bg-white dark:bg-[#13325C] text-[#10243A] dark:text-white shadow-xs'
-                        : 'text-[#64748B] dark:text-slate-400'
-                    }`}
-                  >
-                    {dict.tabs.review} &amp; {dict.tabs.brief}
-                  </button>
-                </div>
-              )}
-
-              {/* Two-column Analysis Workspace */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                <div
-                  className={`lg:col-span-5 ${
-                    analysis && mobilePane === 'review' ? 'hidden lg:block' : 'block'
-                  }`}
-                >
-                  <OriginalRequestPanel
-                    dict={dict}
-                    rawText={rawText}
-                    onRawTextChange={(val) => {
-                      setRawText(val);
-                      if (validationError) setValidationError(null);
-                    }}
-                    projectType={projectType}
-                    onProjectTypeChange={setProjectType}
-                    sourceLanguage={sourceLanguage}
-                    onSourceLanguageChange={setSourceLanguage}
-                    outputLanguage={outputLanguage}
-                    onOutputLanguageChange={setOutputLanguage}
-                    enhanceWithAi={enhanceWithAi}
-                    onEnhanceWithAiChange={setEnhanceWithAi}
-                    isAnalysed={Boolean(analysis)}
-                    isEditingOriginal={isEditingOriginal}
-                    onToggleEditOriginal={setIsEditingOriginal}
-                    isExampleLoaded={isExampleLoaded}
-                    onLoadExample={handleLoadExample}
-                    requirements={analysis?.requirements ?? []}
-                    selectedRequirementId={selectedRequirementId}
-                    onSelectRequirement={(id) => {
-                      setSelectedRequirementId(id);
-                      setMobilePane('review');
-                    }}
-                    validationError={validationError}
-                    aiLoading={aiLoading}
-                    onAnalyse={handleAnalyseClick}
-                    onClear={handleClear}
-                    onOpenSave={handleOpenSaveDialog}
-                    savedProjectTitle={activeProjectTitle || null}
-                    focusInputNonce={inputFocusNonce}
-                    isSignedIn={Boolean(user)}
-                    onOpenAuth={() => setShowAuthModal(true)}
-                    aiBudgetNotice={aiBudgetNotice}
-                  />
-                </div>
-
-                <div
-                  className={`lg:col-span-7 ${
-                    analysis && mobilePane === 'input' ? 'hidden lg:block' : 'block'
-                  }`}
-                >
-                  {analysis ? (
-                    <ReviewPanel
-                      dict={dict}
-                      analysis={analysis}
-                      projectTitle={activeProjectTitle}
-                      defaultPersonName={profile?.displayName || user?.displayName || ''}
-                      selectedRequirementId={selectedRequirementId}
-                      externalTabRequest={reviewTabRequest}
-                      externalReplySeed={reviewReplySeed}
-                      onSelectRequirement={setSelectedRequirementId}
-                      onApproveNeedsReview={handleApproveNeedsReview}
-                      onUpdateRequirement={handleUpdateRequirement}
-                      onDeleteRequirement={handleDeleteRequirement}
-                      onAddManualRequirement={handleAddManualRequirement}
-                      onAnswerQuestion={handleAnswerQuestion}
-                      onUpdateQuestion={handleUpdateQuestion}
-                      onRegenerateQuestion={handleRegenerateQuestion}
-                      onDismissOrDeleteQuestion={handleDismissOrDeleteQuestion}
-                      onAddCustomQuestion={handleAddCustomQuestion}
-                      onDismissContradiction={handleDismissContradiction}
-                      onUpdateBriefOverride={handleUpdateBriefOverride}
-                      onToggleDeliverableCheck={handleToggleDeliverableCheck}
-                      onResetBriefOverrides={handleResetBriefOverrides}
-                      onOpenReadinessReport={() => setReadinessModalOpen(true)}
-                    />
-                  ) : (
-                    <div className="bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-2xl p-6 sm:p-8 space-y-5 shadow-xs">
-                      <div className="space-y-2">
-                        <h2 className="text-base sm:text-lg font-bold text-[#10243A] dark:text-white">
-                          Paste a client request to begin evidence-verified analysis
-                        </h2>
-                        <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-300 leading-relaxed max-w-xl">
-                          BriefReady inspects the original message directly in your browser—no login and no external AI calls required. Every confirmed item links back to its exact source quote and UTF-16 offset.
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] text-xs">
-                        <div className="p-4 rounded-xl bg-emerald-50/55 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50 space-y-1">
-                          <div className="font-semibold text-emerald-700 dark:text-emerald-400">
-                            Confirmed (Verified)
-                          </div>
-                          <p className="text-[#64748B] dark:text-slate-400 leading-relaxed">
-                            Explicitly stated by the client and verified deterministically against the immutable original text.
-                          </p>
-                        </div>
-                        <div className="p-4 rounded-xl bg-amber-50/55 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/50 space-y-1">
-                          <div className="font-semibold text-amber-700 dark:text-amber-400">
-                            Unclear
-                          </div>
-                          <p className="text-[#64748B] dark:text-slate-400 leading-relaxed">
-                            Mentioned in the message, but vague, relative, or subjective (such as “modern”, “quickly”, or “later”).
-                          </p>
-                        </div>
-                        <div className="p-4 rounded-xl bg-rose-50/55 dark:bg-rose-950/20 border border-rose-200/70 dark:border-rose-900/50 space-y-1">
-                          <div className="font-semibold text-rose-700 dark:text-rose-400">
-                            Missing (Readiness Check)
-                          </div>
-                          <p className="text-[#64748B] dark:text-slate-400 leading-relaxed">
-                            Project-type checklist decisions not stated by the client—never presented as assumed requirements.
-                          </p>
-                        </div>
-                        <div className="p-4 rounded-xl bg-[#2563EB]/[0.05] dark:bg-[#2563EB]/[0.1] border border-blue-200/70 dark:border-[#1E3A5F] space-y-1">
-                          <div className="font-semibold text-[#2563EB] dark:text-[#38BDF8]">
-                            Suggested (Optional)
-                          </div>
-                          <p className="text-[#64748B] dark:text-slate-400 leading-relaxed">
-                            Optional AI or checklist recommendations that remain dismissible until you approve them.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* PAGE 3: MY PROJECTS */}
-          {activeView === 'projects' && (
-            <ProjectsView
-              dict={dict}
-              isSignedIn={Boolean(user)}
-              loading={projectsLoading}
-              projects={projects}
-              onSignInClick={() => setShowAuthModal(true)}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onRenameOrStatus={async (id, title, status) => {
-                await renameOrUpdateProjectStatus(id, title, status);
-                if (id === activeProjectId) {
-                  setActiveProjectTitle(title);
-                  setActiveProjectStatus(status);
-                }
-                if (user) await refreshProjects(user.uid);
-                showToast('Project updated.');
-              }}
-              onDuplicateProject={async (project) => {
-                await duplicateSavedProject(project);
-                if (user) await refreshProjects(user.uid);
-                showToast(`Duplicated “${project.title}”.`);
-              }}
-              onDeleteProject={async (project) => {
-                if (!user) return;
-                await deleteProjectRecursively(project.id, user.uid, project.reviewRequests);
-                if (activeProjectId === project.id) {
-                  setActiveProjectId(null);
-                  setActiveProjectTitle('');
-                  setLastSyncedFingerprint(null);
-                }
-                await refreshProjects(user.uid);
-                showToast(`Deleted “${project.title}” and its audit history.`);
-              }}
-            />
-          )}
-
-          {/* PAGE 4: SAVED BRIEFS */}
-          {activeView === 'briefs' && (
-            <SavedBriefsView
-              isSignedIn={Boolean(user)}
-              projects={projects}
-              activeAnalysis={analysis}
-              activeProjectId={activeProjectId}
-              activeProjectTitle={activeProjectTitle}
-              onReopenProjectToBrief={(project) => void handleReopenProject(project, 'brief')}
-              onOpenActiveBrief={() => {
-                setReviewTabRequest({ tab: 'brief', nonce: Date.now() });
-                setActiveView('analyse');
-                setMobilePane('review');
-              }}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onSignInClick={() => setShowAuthModal(true)}
-              onNotify={showToast}
-            />
-          )}
-
-          {/* PAGE 5: SCOPE GAP RADAR */}
-          {activeView === 'radar' && (
-            <ScopeGapRadarView
-              analysis={analysis}
-              projectTitle={activeProjectTitle}
-              projects={projects}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onAnswerQuestion={handleAnswerQuestion}
-              onDismissOrDeleteQuestion={handleDismissOrDeleteQuestion}
-              onDismissContradiction={handleDismissContradiction}
-              onToggleNaDecision={handleToggleNaDecision}
-              onNavigateToRequirement={handleJumpToRequirement}
-              onOpenReplyForQuestion={(q) => {
-                setReviewReplySeed({
-                  itemId: q.id,
-                  quoteExcerpt: q.text,
-                  nonce: Date.now(),
-                  templateId: 'initial_clarification',
-                });
-                setActiveView('communication');
-              }}
-              onOpenAnalyseWorkspace={() => setActiveView('analyse')}
-            />
-          )}
-
-          {/* PAGE 6: SCOPE DRIFT DETECTION */}
-          {activeView === 'scope_drift' && (
-            <ScopeDriftView
-              analysis={analysis}
-              projectTitle={activeProjectTitle}
-              projects={projects}
-              newMessageText={scopeDriftMessage}
-              onNewMessageTextChange={setScopeDriftMessage}
-              onCompareMessage={handleCompareScopeDrift}
-              comparingAi={scopeDriftAiLoading}
-              onDecideScopeChange={handleDecideScopeChange}
-              onSendToCommunication={(changes) => {
-                setReviewReplySeed({
-                  itemId: null,
-                  quoteExcerpt: changes.map((c) => c.newQuote || c.description).join('\n'),
-                  nonce: Date.now(),
-                  templateId: 'scope_change_notification',
-                  scopeChangeIds: changes.map((c) => c.id),
-                });
-                setActiveView('communication');
-              }}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onOpenAnalyseWorkspace={() => setActiveView('analyse')}
-              isSignedIn={Boolean(user)}
-              onOpenAuth={() => setShowAuthModal(true)}
-              aiBudgetNotice={aiBudgetNotice}
-            />
-          )}
-
-          {/* PAGE 7: CLIENT COMMUNICATION */}
-          {activeView === 'communication' && (
-            <ClientCommunicationPageView
-              analysis={analysis}
-              projectTitle={activeProjectTitle}
-              defaultPersonName={profile?.displayName || user?.displayName || ''}
-              focusSeed={reviewReplySeed}
-              onGoToAnalyse={() => setActiveView('analyse')}
-              onLoadSample={handleLoadSampleAndOpen}
-            />
-          )}
-
-          {/* PAGE 8: TIMELINE */}
-          {activeView === 'timeline' && (
-            <TimelinePageView
-              analysis={analysis}
-              projectId={activeProjectId}
-              projectTitle={activeProjectTitle}
-              projects={projects}
-              persistedHistory={persistedHistoryEvents}
-              selectedRequirementId={selectedRequirementId}
-              onSelectRequirement={setSelectedRequirementId}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onOpenAnalyseWorkspace={() => setActiveView('analyse')}
-            />
-          )}
-
-          {/* PAGE 9: TRACEABILITY */}
-          {activeView === 'traceability' && (
-            <TraceabilityPageView
-              dict={dict}
-              analysis={analysis}
-              projectTitle={activeProjectTitle}
-              projects={projects}
-              selectedRequirementId={selectedRequirementId}
-              onSelectRequirement={setSelectedRequirementId}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onOpenAnalyseWorkspace={() => setActiveView('analyse')}
-            />
-          )}
-
-          {/* PAGE 10: CLIENT APPROVALS */}
-          {activeView === 'approvals' && (
-            <ClientApprovalsView
-              analysis={analysis}
-              projectTitle={activeProjectTitle}
-              projectId={activeProjectId}
-              projectStatus={activeProjectStatus}
-              projectVersion={activeProjectVersion}
-              projects={projects}
-              isSignedIn={Boolean(user && user.emailVerified)}
-              onStartNewAnalysis={() => {
-                handleClear();
-                setActiveView('analyse');
-              }}
-              onReopenProject={(project) => void handleReopenProject(project)}
-              onOpenSaveProject={handleOpenSaveDialog}
-              onOpenRadar={() => setActiveView('radar')}
-              onOpenReadinessReport={() => setReadinessModalOpen(true)}
-              onPrepareApproval={handlePrepareClientApproval}
-              onRevokeReviewLink={handleRevokeClientReviewLink}
-              onSyncReviewStatuses={handleSyncClientReviewStatuses}
-              onNotify={showToast}
-            />
-          )}
-
-          {/* PAGE 8: PRIVACY & SETTINGS */}
-          {activeView === 'privacy' && (
-            <PrivacySettingsView
-              dict={dict}
-              user={user}
-              profile={profile}
-              avatarUrl={avatarUrl}
-              projects={projects}
-              themeMode={themeMode}
-              onThemeModeChange={setThemeMode}
-              uiLanguage={uiLanguage}
-              onUiLanguageChange={setUiLanguage}
-              anchorRequest={privacyAnchor}
-              onAvatarUpdated={(nextUrl) => {
-                setAvatarUrl(nextUrl);
-                setProfile((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        photoUrl: nextUrl && nextUrl.startsWith('https://') ? nextUrl : null,
-                      }
-                    : prev
-                );
-              }}
-              onSaveProfile={async (updated) => {
-                const isNew = !profile?.createdAt;
-                await saveUserProfile(updated, isNew);
-                setProfile({ ...updated, createdAt: profile?.createdAt ?? new Date().toISOString() });
-              }}
-              onExportPersonalData={async () => {
-                if (!user) return;
-                const data = await exportAllUserData(user.uid);
-                const blob = new Blob([JSON.stringify(data, null, 2)], {
-                  type: 'application/json;charset=utf-8',
-                });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `briefready-personal-data-${new Date().toISOString().slice(0, 10)}.json`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                URL.revokeObjectURL(url);
-              }}
-              onDeleteAllProjects={async () => {
-                if (!user) return;
-                await deleteAllUserProjects(user.uid);
-                setProjects([]);
-                setActiveProjectId(null);
-                setActiveProjectTitle('');
-                setLastSyncedFingerprint(null);
-              }}
-              onDeleteAccount={async () => {
-                if (!user) return;
-                await deleteAccountAndAllData(user);
-                setProjects([]);
-                setProfile(null);
-                setAvatarUrl(null);
-                handleClear();
-              }}
-              onSignInClick={() => setShowAuthModal(true)}
-              onSignOut={async () => {
-                await signOut(auth);
-                showToast('Signed out.');
-              }}
-              onReplayIntro={handleReplayIntro}
-            />
-          )}
+          <WorkspacePageRenderer
+            activeView={activeView}
+            setActiveView={setActiveView}
+            mobilePane={mobilePane}
+            setMobilePane={setMobilePane}
+            dict={dict}
+            user={user}
+            profile={profile}
+            setProfile={setProfile}
+            avatarUrl={avatarUrl}
+            setAvatarUrl={setAvatarUrl}
+            effectiveDisplayName={effectiveDisplayName}
+            projects={projects}
+            setProjects={setProjects}
+            projectsLoading={projectsLoading}
+            refreshProjects={refreshProjects}
+            analysis={analysis}
+            rawText={rawText}
+            setRawText={setRawText}
+            projectType={projectType}
+            setProjectType={setProjectType}
+            sourceLanguage={sourceLanguage}
+            setSourceLanguage={setSourceLanguage}
+            outputLanguage={outputLanguage}
+            setOutputLanguage={setOutputLanguage}
+            enhanceWithAi={enhanceWithAi}
+            setEnhanceWithAi={setEnhanceWithAi}
+            isExampleLoaded={isExampleLoaded}
+            isEditingOriginal={isEditingOriginal}
+            setIsEditingOriginal={setIsEditingOriginal}
+            validationError={validationError}
+            setValidationError={setValidationError}
+            aiLoading={aiLoading || localAnalysing}
+            aiAssistInFlight={aiLoading}
+            aiBudgetNotice={aiBudgetNotice}
+            aiUnavailableNotice={aiError}
+            onCancelAi={handleCancelAiAssist}
+            inputFocusNonce={inputFocusNonce}
+            selectedRequirementId={selectedRequirementId}
+            setSelectedRequirementId={setSelectedRequirementId}
+            reviewTabRequest={reviewTabRequest}
+            setReviewTabRequest={setReviewTabRequest}
+            reviewReplySeed={reviewReplySeed}
+            setReviewReplySeed={setReviewReplySeed}
+            activeProjectId={activeProjectId}
+            setActiveProjectId={setActiveProjectId}
+            activeProjectTitle={activeProjectTitle}
+            setActiveProjectTitle={setActiveProjectTitle}
+            activeProjectStatus={activeProjectStatus}
+            setActiveProjectStatus={setActiveProjectStatus}
+            activeProjectVersion={activeProjectVersion}
+            setLastSyncedFingerprint={setLastSyncedFingerprint}
+            persistedHistoryEvents={persistedHistoryEvents}
+            scopeDriftMessage={scopeDriftMessage}
+            setScopeDriftMessage={setScopeDriftMessage}
+            scopeDriftAiLoading={scopeDriftAiLoading}
+            scopeDriftAiUnavailableNotice={scopeDriftAiNotice}
+            onCancelScopeDriftAi={handleCancelScopeDriftAi}
+            themeMode={themeMode}
+            setThemeMode={setThemeMode}
+            sidebarTheme={sidebarTheme}
+            onSidebarThemeChange={setSidebarTheme}
+            uiLanguage={uiLanguage}
+            setUiLanguage={setUiLanguage}
+            privacyAnchor={privacyAnchor}
+            showToast={showToast}
+            onOpenAuth={() => setShowAuthModal(true)}
+            onOpenSaveDialog={handleOpenSaveDialog}
+            onOpenReadinessReport={() => setReadinessModalOpen(true)}
+            onReplayIntro={handleReplayIntro}
+            executeLocalAnalysis={executeLocalAnalysis}
+            handleAnalyseClick={handleAnalyseClick}
+            handleClear={handleClear}
+            handleLoadExample={handleLoadExample}
+            handleLoadSampleAndOpen={handleLoadSampleAndOpen}
+            handleReopenProject={handleReopenProject}
+            handleImportPortableProject={handleImportPortableProject}
+            handleJumpToRequirement={handleJumpToRequirement}
+            handleManualEstimateChange={handleManualEstimateChange}
+            handleApproveNeedsReview={handleApproveNeedsReview}
+            handleUpdateRequirement={handleUpdateRequirement}
+            handleDeleteRequirement={handleDeleteRequirement}
+            handleAddManualRequirement={handleAddManualRequirement}
+            handleAnswerQuestion={handleAnswerQuestion}
+            handleUpdateQuestion={handleUpdateQuestion}
+            handleRegenerateQuestion={handleRegenerateQuestion}
+            handleDismissOrDeleteQuestion={handleDismissOrDeleteQuestion}
+            handleAddCustomQuestion={handleAddCustomQuestion}
+            handleToggleNaDecision={handleToggleNaDecision}
+            handleDismissContradiction={handleDismissContradiction}
+            handleUpdateBriefOverride={handleUpdateBriefOverride}
+            handleToggleDeliverableCheck={handleToggleDeliverableCheck}
+            handleResetBriefOverrides={handleResetBriefOverrides}
+            handleCompareScopeDrift={handleCompareScopeDrift}
+            handleDecideScopeChange={handleDecideScopeChange}
+            handleCreateChangeRequest={createChangeRequestInternal}
+            handleUpdateConversationThread={handleUpdateConversationThread}
+            handleApplyConversationToBrief={handleApplyConversationToBrief}
+            handleLockInitialScopeVersion={handleLockInitialScopeVersion}
+            handleGenerateChangeRequestReviewLink={handleGenerateChangeRequestReviewLink}
+            handleApproveChangeRequestDirect={handleApproveChangeRequestDirect}
+            handleRejectChangeRequest={handleRejectChangeRequest}
+            handlePrepareClientApproval={handlePrepareClientApproval}
+            handleRevokeClientReviewLink={handleRevokeClientReviewLink}
+            handleSyncClientReviewStatuses={handleSyncClientReviewStatuses}
+          />
         </div>
       </AppShell>
 
@@ -2624,7 +3128,14 @@ function WorkspaceApp() {
           setShowAiConsent(false);
           setEnhanceWithAi(false);
         }}
-        onClose={() => setShowAiConsent(false)}
+        onCancelAi={handleCancelAiAssist}
+        onClose={() => {
+          if (aiLoading) {
+            handleCancelAiAssist();
+          } else {
+            setShowAiConsent(false);
+          }
+        }}
       />
 
       <SaveProjectModal
@@ -2646,24 +3157,34 @@ function WorkspaceApp() {
         onClose={() => setShowSaveModal(false)}
       />
 
-      <HelpDocsModal open={showHelpDocs} onClose={() => setShowHelpDocs(false)} />
+      {showHelpDocs && (
+        <Suspense fallback={null}>
+          <HelpDocsModal
+            open={showHelpDocs}
+            onClose={() => setShowHelpDocs(false)}
+            onExploreBriefReady={handleReplayIntro}
+          />
+        </Suspense>
+      )}
 
       <KeyboardShortcutsModal
         open={showShortcutsModal}
         onClose={() => setShowShortcutsModal(false)}
       />
 
-      {analysis && (
-        <ReadinessReportModal
-          open={readinessModalOpen}
-          onClose={() => setReadinessModalOpen(false)}
-          projectTitle={activeProjectTitle || `${projectType.replace('_', ' ')} Scope Brief`}
-          projectStatus={activeProjectStatus}
-          projectVersion={activeProjectVersion}
-          ownerName={effectiveDisplayName}
-          analysis={analysis}
-          onNotify={showToast}
-        />
+      {analysis && readinessModalOpen && (
+        <Suspense fallback={null}>
+          <ReadinessReportModal
+            open={readinessModalOpen}
+            onClose={() => setReadinessModalOpen(false)}
+            projectTitle={activeProjectTitle || `${projectType.replace('_', ' ')} Scope Brief`}
+            projectStatus={activeProjectStatus}
+            projectVersion={activeProjectVersion}
+            ownerName={effectiveDisplayName}
+            analysis={analysis}
+            onNotify={showToast}
+          />
+        </Suspense>
       )}
     </MotionConfig>
   );

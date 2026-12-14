@@ -60,6 +60,13 @@ export const DECISION_EVENT_LABELS: Record<DecisionEventType, string> = {
   scope_change_rejected: 'Scope change rejected',
   client_approval_requested: 'Client approval requested',
   client_approval_received: 'Client approval received',
+  conversation_message_added: 'Client message added',
+  conversation_analysed: 'Conversation thread analysed',
+  change_request_created: 'Change request created',
+  change_request_approved: 'Change request approved',
+  change_request_rejected: 'Change request rejected',
+  scope_version_created: 'Scope version created',
+  client_clarification_recorded: 'Client clarification recorded',
 };
 
 const MONTHS: Record<string, number> = {
@@ -133,7 +140,23 @@ export function parseDateFromRequirement(
   anchorInput: Date
 ): { date: Date | null; dateLabel: string; precision: TimelineItem['precision'] } {
   const anchor = startOfDayUtc(anchorInput);
-  const text = `${req.quote ?? ''} ${req.description}`.trim();
+  let focusedQuote = '';
+  if (
+    req.quote &&
+    req.start != null &&
+    req.focusStart != null &&
+    req.focusEnd != null &&
+    req.focusEnd > req.focusStart
+  ) {
+    const relStart = Math.max(0, req.focusStart - req.start);
+    const relEnd = Math.min(req.quote.length, req.focusEnd - req.start);
+    if (relEnd > relStart) {
+      focusedQuote = req.quote.slice(relStart, relEnd);
+    }
+  }
+  const text = focusedQuote
+    ? `${focusedQuote} ${req.description}`.trim()
+    : `${req.quote ?? ''} ${req.description}`.trim();
 
   // 1. ISO yyyy-mm-dd
   const isoMatch = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
@@ -269,7 +292,7 @@ export function buildTimelineModel(
   );
 
   const relevant = requirements.filter(
-    (r) => !r.dismissed && isTimelineCategory(r.category)
+    (r) => !r.dismissed && r.polarity !== 'exclude' && isTimelineCategory(r.category)
   );
 
   const mapped: TimelineItem[] = relevant.map((req) => {
@@ -291,8 +314,8 @@ export function buildTimelineModel(
   });
 
   const scheduled = mapped
-    .filter((item) => item.date !== null)
-    .sort((a, b) => a.date!.getTime() - b.date!.getTime());
+    .filter((item): item is TimelineItem & { date: Date } => item.date !== null)
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
 
   const unscheduled = mapped.filter((item) => item.date === null);
 
@@ -300,19 +323,22 @@ export function buildTimelineModel(
   let maxDate = new Date(anchorDate.getTime() + 14 * 86_400_000);
 
   if (scheduled.length > 0) {
-    const firstScheduled = scheduled[0].date!;
-    const lastScheduled = scheduled[scheduled.length - 1].date!;
-    minDate = firstScheduled.getTime() < anchorDate.getTime() ? firstScheduled : anchorDate;
-    maxDate =
-      lastScheduled.getTime() > minDate.getTime()
-        ? lastScheduled
-        : new Date(minDate.getTime() + 7 * 86_400_000);
+    const firstScheduled = scheduled[0].date;
+    const lastScheduled = scheduled[scheduled.length - 1].date;
+    if (firstScheduled && lastScheduled) {
+      minDate = firstScheduled.getTime() < anchorDate.getTime() ? firstScheduled : anchorDate;
+      maxDate =
+        lastScheduled.getTime() > minDate.getTime()
+          ? lastScheduled
+          : new Date(minDate.getTime() + 7 * 86_400_000);
+    }
   }
 
   const totalSpanMs = Math.max(86_400_000, maxDate.getTime() - minDate.getTime());
 
   for (const item of scheduled) {
-    const rawPct = ((item.date!.getTime() - minDate.getTime()) / totalSpanMs) * 100;
+    if (!item.date) continue;
+    const rawPct = ((item.date.getTime() - minDate.getTime()) / totalSpanMs) * 100;
     item.axisPercent = Math.max(4, Math.min(96, Math.round(rawPct * 10) / 10));
   }
 
@@ -356,12 +382,21 @@ export function mapChangeLogActionToDecisionEventType(
 }
 
 export function inferDecisionActor(eventType: DecisionEventType, note?: string): ActorType {
-  if (eventType === 'client_approval_received') return 'client';
+  if (
+    eventType === 'client_approval_received' ||
+    eventType === 'change_request_approved' ||
+    eventType === 'change_request_rejected' ||
+    eventType === 'client_clarification_recorded'
+  ) {
+    return 'client';
+  }
   if (note && /ai assist/i.test(note)) return 'ai_assistant';
   if (
     eventType === 'request_analysed' ||
     eventType === 'scope_change_detected' ||
-    eventType === 'project_created'
+    eventType === 'project_created' ||
+    eventType === 'conversation_analysed' ||
+    eventType === 'scope_version_created'
   ) {
     return 'system';
   }
@@ -491,6 +526,71 @@ export function buildUnifiedDecisionTimeline(params: {
     }
   }
 
+  for (const msg of analysis.conversationThread?.messages ?? []) {
+    pushUnique({
+      id: `conv_msg_${msg.id}`,
+      projectId: projectId ?? 'session',
+      eventType: 'conversation_message_added',
+      description: `Message from ${msg.sender} (${msg.role}): "${msg.text.slice(0, 90)}"`,
+      timestamp: msg.timestamp,
+      actorType: msg.role === 'client' ? 'client' : 'user',
+    });
+  }
+
+  if (analysis.conversationThread?.analysedAt) {
+    pushUnique({
+      id: `conv_ana_${analysis.conversationThread.id}_${analysis.conversationThread.analysedAt}`,
+      projectId: projectId ?? 'session',
+      eventType: 'conversation_analysed',
+      description: `Thread analysed (${analysis.conversationThread.messages.length} messages, ${analysis.conversationThread.decisions.length} decisions)`,
+      timestamp: analysis.conversationThread.analysedAt,
+      actorType: 'system',
+    });
+  }
+
+  for (const cr of analysis.changeRequests ?? []) {
+    pushUnique({
+      id: `cr_cre_${cr.id}`,
+      projectId: projectId ?? 'session',
+      eventType: 'change_request_created',
+      description: `Change Request created against v${cr.baseVersion} → v${cr.targetProposedVersion}: ${cr.title}`,
+      timestamp: cr.createdAt,
+      actorType: 'user',
+    });
+    if (cr.status === 'approved' && cr.decidedAt) {
+      pushUnique({
+        id: `cr_app_${cr.id}`,
+        projectId: projectId ?? 'session',
+        eventType: 'change_request_approved',
+        description: `Change Request approved by ${cr.decidedBy || 'Client'}: ${cr.title} (created v${cr.resultingVersion ?? cr.targetProposedVersion})`,
+        timestamp: cr.decidedAt,
+        actorType: 'client',
+        newValue: cr.clientFeedback ?? undefined,
+      });
+    } else if (cr.status === 'rejected' && cr.decidedAt) {
+      pushUnique({
+        id: `cr_rej_${cr.id}`,
+        projectId: projectId ?? 'session',
+        eventType: 'change_request_rejected',
+        description: `Change Request rejected by ${cr.decidedBy || 'Client'}: ${cr.title} (v${cr.baseVersion} preserved)`,
+        timestamp: cr.decidedAt,
+        actorType: 'client',
+        newValue: cr.clientFeedback ?? undefined,
+      });
+    }
+  }
+
+  for (const sv of analysis.scopeVersions ?? []) {
+    pushUnique({
+      id: `sv_cre_${sv.id}`,
+      projectId: projectId ?? 'session',
+      eventType: 'scope_version_created',
+      description: `Immutable Scope Version v${sv.version} locked (${sv.approvedBy})`,
+      timestamp: sv.approvedAt,
+      actorType: 'system',
+    });
+  }
+
   return events.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
 }
 
@@ -502,23 +602,38 @@ export function filterDecisionTimeline(
   switch (filter) {
     case 'requirements':
       return events.filter((e) =>
-        ['project_created', 'request_analysed', 'requirement_added', 'requirement_edited', 'requirement_verified'].includes(
-          e.eventType
-        )
+        [
+          'project_created',
+          'request_analysed',
+          'requirement_added',
+          'requirement_edited',
+          'requirement_verified',
+          'conversation_message_added',
+          'conversation_analysed',
+        ].includes(e.eventType)
       );
     case 'clarifications':
       return events.filter((e) =>
-        ['question_answered', 'decision_na'].includes(e.eventType)
+        ['question_answered', 'decision_na', 'client_clarification_recorded'].includes(e.eventType)
       );
     case 'scope_changes':
       return events.filter((e) =>
-        ['scope_change_detected', 'scope_change_accepted', 'scope_change_rejected'].includes(
-          e.eventType
-        )
+        [
+          'scope_change_detected',
+          'scope_change_accepted',
+          'scope_change_rejected',
+          'change_request_created',
+        ].includes(e.eventType)
       );
     case 'approvals':
       return events.filter((e) =>
-        ['client_approval_requested', 'client_approval_received'].includes(e.eventType)
+        [
+          'client_approval_requested',
+          'client_approval_received',
+          'change_request_approved',
+          'change_request_rejected',
+          'scope_version_created',
+        ].includes(e.eventType)
       );
     case 'user_edits':
       return events.filter((e) => e.actorType === 'user');

@@ -16,7 +16,7 @@ import {
   type Classification,
   type HighlightRange,
   type SavedProject,
-} from '../engine';
+} from '../engine/core';
 import type { Dictionary } from '../i18n';
 import {
   Badge,
@@ -38,6 +38,7 @@ interface TraceabilityPageViewProps {
   onSelectRequirement: (id: string) => void;
   onStartNewAnalysis: () => void;
   onReopenProject: (project: SavedProject) => void;
+  onOpenProjects?: () => void;
   onOpenAnalyseWorkspace: () => void;
 }
 
@@ -60,6 +61,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
   onSelectRequirement,
   onStartNewAnalysis,
   onReopenProject,
+  onOpenProjects,
   onOpenAnalyseWorkspace,
 }) => {
   const [filterText, setFilterText] = useState('');
@@ -119,11 +121,18 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
         <EmptyState
           icon={GitBranch}
           title="No active source evidence map loaded"
-          description="Create a project brief or reopen a saved project to inspect side-by-side quotation verification and exact character offsets."
+          description="Create a brief or open a saved project to inspect side-by-side quotation verification and exact character offsets."
           action={
             <Button variant="primary" size="md" onClick={onStartNewAnalysis}>
-              Create Project Brief
+              Create a brief
             </Button>
+          }
+          secondaryAction={
+            onOpenProjects ? (
+              <Button variant="outline" size="md" onClick={onOpenProjects}>
+                Open a project
+              </Button>
+            ) : undefined
           }
         />
 
@@ -186,7 +195,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
             <h2 className="text-sm font-bold text-[#10243A] dark:text-white">
               Immutable Source Request
             </h2>
-            <span className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+            <span className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
               {analysis.originalText.length.toLocaleString()} chars
             </span>
           </div>
@@ -234,7 +243,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
               Source Verification Table ({rows.length})
             </h2>
             <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[#475569] dark:text-slate-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 type="search"
                 value={filterText}
@@ -248,7 +257,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
           <div className="overflow-x-auto border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#64748B] dark:text-slate-300">
+                <tr className="border-b border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#475569] dark:text-slate-300">
                   <th className="py-2.5 px-3 font-semibold">Requirement</th>
                   <th className="py-2.5 px-3 font-semibold">Verbatim Quote &amp; Offset</th>
                   <th className="py-2.5 px-3 font-semibold">Status</th>
@@ -274,7 +283,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
                       <td className="py-2.5 px-3 text-[#10243A] dark:text-white font-medium max-w-[220px]">
                         {r.description}
                       </td>
-                      <td className="py-2.5 px-3 text-[#64748B] dark:text-slate-300 max-w-[210px]">
+                      <td className="py-2.5 px-3 text-[#475569] dark:text-slate-300 max-w-[210px]">
                         {r.quote ? (
                           <div>
                             <span dir="auto" className="italic">
@@ -287,7 +296,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
                             )}
                           </div>
                         ) : (
-                          <span className="text-[#64748B]/70 dark:text-slate-400">
+                          <span className="text-[#475569]/70 dark:text-slate-400">
                             Readiness Check item
                           </span>
                         )}
@@ -297,7 +306,7 @@ export const TraceabilityPageView: React.FC<TraceabilityPageViewProps> = ({
                           {dict.status[r.classification]}
                         </Badge>
                       </td>
-                      <td className="py-2.5 px-3 text-[#64748B] dark:text-slate-300">
+                      <td className="py-2.5 px-3 text-[#475569] dark:text-slate-300">
                         {dict.status[r.verification]}
                       </td>
                     </tr>

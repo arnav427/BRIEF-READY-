@@ -104,7 +104,7 @@ function isChecklistItemSatisfied(
   existingRequirements: Requirement[],
   originalText: string
 ): boolean {
-  // Only verified confirmed requirements OR explicitly user-approved items satisfy a checklist decision.
+  // Only verified confirmed requirements (including explicit exclusions) OR explicitly user-approved items satisfy a checklist decision.
   const settledItems = existingRequirements.filter(
     (r) =>
       !r.dismissed &&
@@ -117,16 +117,26 @@ function isChecklistItemSatisfied(
   }
 
   // Category-level satisfaction (only for concrete confirmed items like deadline / budget / revision)
-  if (item.satisfiedCategories && item.satisfiedCategories.length > 0) {
+  const satisfiedCats = item.satisfiedCategories;
+  if (satisfiedCats && satisfiedCats.length > 0) {
     const hasCategoryMatch = settledItems.some((r) =>
-      item.satisfiedCategories!.includes(r.category)
+      satisfiedCats.includes(r.category)
     );
     if (hasCategoryMatch) return true;
   }
 
-  // Keyword satisfaction against verified quotes & descriptions of settled items
+  // Keyword satisfaction against verified focus-spans (or quotes) & descriptions of settled items
   const settledCorpus = settledItems
-    .map((r) => `${r.quote ?? ''} ${r.description}`)
+    .map((r) => {
+      const spanText =
+        typeof r.focusStart === 'number' &&
+        typeof r.focusEnd === 'number' &&
+        originalText &&
+        r.focusEnd <= originalText.length
+          ? originalText.slice(r.focusStart, r.focusEnd)
+          : r.quote ?? '';
+      return `${spanText} ${r.description}`;
+    })
     .join(' ');
   const normCorpus = normalise(settledCorpus);
 
@@ -193,23 +203,29 @@ export function runScopeGapRadar(
   existingQuestions: Question[],
   originalText: string
 ): ScopeGapRadarOutput {
-  const pack = getChecklistPack(projectType);
+  const safeProjectType: ProjectType =
+    typeof projectType === 'string' && projectType in CHECKLIST_PACKS ? projectType : 'general';
+  const safeRequirements = Array.isArray(existingRequirements) ? existingRequirements : [];
+  const safeQuestions = Array.isArray(existingQuestions) ? existingQuestions : [];
+  const safeOriginalText = typeof originalText === 'string' ? originalText : '';
+
+  const pack = getChecklistPack(safeProjectType);
   const missingRequirements: Requirement[] = [];
   const questions: Question[] = [];
   const risks: ScopeRisk[] = [];
 
   const existingQuestionFingerprints = new Set<string>(
-    existingQuestions.map((q) => normalise(q.text))
+    safeQuestions.map((q) => normalise(q?.text ?? ''))
   );
   const existingMissingChecklistIds = new Set<string>(
-    existingRequirements
-      .filter((r) => r.checklistItemId)
+    safeRequirements
+      .filter((r) => Boolean(r?.checklistItemId))
       .map((r) => r.checklistItemId as string)
   );
 
   for (const item of pack.items) {
     if (existingMissingChecklistIds.has(item.id)) continue;
-    if (isChecklistItemSatisfied(item, existingRequirements, originalText)) continue;
+    if (isChecklistItemSatisfied(item, safeRequirements, safeOriginalText)) continue;
 
     const { priority, impactScore } = computePriority(item.impact);
     const reqId = `gap_${item.id.replace(/\./g, '_')}`;
@@ -289,11 +305,22 @@ export function buildActiveRisks(
   requirements: Requirement[],
   questions: Question[]
 ): ScopeRisk[] {
+  const questionById = new Map<string, Question>();
+  const questionByReqId = new Map<string, Question>();
+  for (const q of questions) {
+    questionById.set(q.id, q);
+    if (q.relatedRequirementId && !questionByReqId.has(q.relatedRequirementId)) {
+      questionByReqId.set(q.relatedRequirementId, q);
+    }
+  }
+
   const risks: ScopeRisk[] = [];
   for (const r of requirements) {
     if (r.dismissed) continue;
     if (r.classification !== 'missing' && r.classification !== 'unclear') continue;
-    const linkedQ = questions.find((q) => q.id === r.questionId || q.relatedRequirementId === r.id);
+    const linkedQ =
+      (r.questionId ? questionById.get(r.questionId) : undefined) ??
+      questionByReqId.get(r.id);
     if (linkedQ && linkedQ.status !== 'open') continue;
 
     const isBlocker = r.priority === 'blocker' || linkedQ?.priority === 'blocker';
@@ -354,13 +381,18 @@ export function buildEnrichedRadarDecisions(analysis: AnalysisState): EnrichedRa
   const packById = new Map(pack.items.map((item) => [item.id, item]));
   const naSet = new Set(analysis.naDecisions);
   const sortedQs = sortQuestionsByPriority(analysis.questions);
+  const reqById = new Map<string, Requirement>();
+  for (const r of analysis.requirements) {
+    reqById.set(r.id, r);
+  }
   const seenQuestionIds = new Set<string>();
+  const linkedReqDecisionIds = new Set<string>();
   const decisions: EnrichedRadarDecision[] = [];
 
   for (const q of sortedQs) {
     seenQuestionIds.add(q.id);
     const linkedReq = q.relatedRequirementId
-      ? analysis.requirements.find((r) => r.id === q.relatedRequirementId) ?? null
+      ? reqById.get(q.relatedRequirementId) ?? null
       : null;
     const checklistItem = q.checklistItemId ? packById.get(q.checklistItemId) : undefined;
     const coreDecision =
@@ -380,6 +412,9 @@ export function buildEnrichedRadarDecisions(analysis: AnalysisState): EnrichedRa
         ? linkedReq.description.replace(/^Missing:\s*not stated by the client\s*—\s*/i, '')
         : q.text);
 
+    const resolvedLinkedReqId = linkedReq?.id ?? q.relatedRequirementId ?? null;
+    if (resolvedLinkedReqId) linkedReqDecisionIds.add(resolvedLinkedReqId);
+
     decisions.push({
       decisionId: q.checklistItemId ?? q.id,
       checklistItemId: q.checklistItemId,
@@ -393,7 +428,7 @@ export function buildEnrichedRadarDecisions(analysis: AnalysisState): EnrichedRa
       resolutionState,
       answer: q.answer,
       linkedQuestion: q,
-      linkedRequirementId: linkedReq?.id ?? q.relatedRequirementId ?? null,
+      linkedRequirementId: resolvedLinkedReqId,
       impactScore: q.impactScore ?? linkedReq?.impactScore,
     });
   }
@@ -402,7 +437,7 @@ export function buildEnrichedRadarDecisions(analysis: AnalysisState): EnrichedRa
   for (const req of analysis.requirements) {
     if (req.classification !== 'missing' && req.classification !== 'unclear') continue;
     if (req.questionId && seenQuestionIds.has(req.questionId)) continue;
-    if (decisions.some((d) => d.linkedRequirementId === req.id)) continue;
+    if (linkedReqDecisionIds.has(req.id)) continue;
     const coreDecision = req.coreDecision ?? 'scope';
     const resolutionState: EnrichedRadarDecision['resolutionState'] = req.dismissed
       ? 'dismissed'

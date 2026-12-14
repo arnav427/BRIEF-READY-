@@ -34,11 +34,13 @@ export interface ReviewLinkStore {
   }): Promise<{ ok: boolean; respondedAt?: string; errorCode?: number }>;
 }
 
-const ClientReviewResponseSchema = z.object({
-  decision: z.enum(['approved', 'changes_requested']),
-  clientName: z.string().trim().min(1).max(120),
-  feedback: z.string().trim().max(2000).optional(),
-});
+const ClientReviewResponseSchema = z
+  .object({
+    decision: z.enum(['approved', 'changes_requested']),
+    clientName: z.string().trim().min(1).max(120),
+    feedback: z.string().trim().max(2000).optional(),
+  })
+  .strict();
 
 function loadFirebaseConfig(): FirebaseAppletConfig | null {
   try {
@@ -98,7 +100,10 @@ export function createFirestoreRestReviewLinkStore(): ReviewLinkStore {
       const databaseId = config.firestoreDatabaseId || '(default)';
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/databases/${encodeURIComponent(databaseId)}/documents/reviewLinks/${encodeURIComponent(tokenHash)}?key=${encodeURIComponent(config.apiKey)}`;
 
-      const res = await fetch(url, { method: 'GET' });
+      const res = await fetch(url, {
+        method: 'GET',
+        signal: AbortSignal.timeout(8000),
+      });
       if (res.status === 404 || res.status === 403) {
         return null;
       }
@@ -170,6 +175,7 @@ export function createFirestoreRestReviewLinkStore(): ReviewLinkStore {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8000),
       });
 
       if (!res.ok) {
@@ -239,8 +245,8 @@ export async function handleGetClientReview(params: {
       };
     }
 
-    const expMs = new Date(doc.expiresAt).getTime();
-    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+    const expMs = doc.expiresAt ? new Date(doc.expiresAt).getTime() : Number.NaN;
+    if (!Number.isFinite(expMs) || expMs <= nowMs) {
       return {
         status: 410,
         body: {
@@ -345,8 +351,8 @@ export async function handleSubmitClientReview(params: {
       };
     }
 
-    const expMs = new Date(existing.expiresAt).getTime();
-    if (!Number.isNaN(expMs) && expMs <= nowMs) {
+    const expMs = existing.expiresAt ? new Date(existing.expiresAt).getTime() : Number.NaN;
+    if (!Number.isFinite(expMs) || expMs <= nowMs) {
       return {
         status: 410,
         body: {

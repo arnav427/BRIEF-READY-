@@ -1,28 +1,32 @@
 import { jsPDF } from 'jspdf';
-import { CORE_DECISION_LABELS } from './clarity';
-import { buildStructuredBrief, PROJECT_TYPE_LABELS, TBC_TEXT } from './brief';
+import {
+  CORE_DECISION_LABELS,
+  evaluateProjectReadiness,
+  type ReadinessEvaluationParams,
+} from './clarity';
+export { evaluateProjectReadiness, type ReadinessEvaluationParams };
+import {
+  buildBriefEvidenceIndex,
+  buildStructuredBrief,
+  PROJECT_TYPE_LABELS,
+  TBC_TEXT,
+} from './brief';
+import { buildScopeAgreementDocument } from './scopeControl';
 import { buildTimelineModel } from './timeline';
 import type {
   AnalysisState,
   ApprovalSnapshot,
   BriefSectionItem,
+  ChangeRequestRecord,
   ProjectReadinessResult,
-  ProjectReadinessStatus,
-  ProjectStatus,
   ReviewRequestRecord,
   ScopeChangeRecord,
+  ScopeVersion,
 } from './types';
 
 export interface BuildBriefPdfParams {
   title: string;
   analysis: AnalysisState;
-}
-
-export interface ReadinessEvaluationParams {
-  analysis: AnalysisState;
-  projectStatus?: ProjectStatus;
-  scopeChanges?: ScopeChangeRecord[];
-  reviewRequests?: ReviewRequestRecord[];
 }
 
 export interface BuildReadinessReportPdfParams {
@@ -166,134 +170,21 @@ function drawSafeWrappedText(
   }
 }
 
-function formatSectionItems(items: BriefSectionItem[], checkbox = false): string[] {
+function formatSectionItems(
+  items: BriefSectionItem[],
+  checkbox = false,
+  footnoteByReqId?: Record<string, number>
+): string[] {
   if (items.length === 0) {
     return [`- ${TBC_TEXT}`];
   }
-  return items.map((item) =>
-    checkbox ? `[${item.checked ? 'x' : ' '}] ${item.text}` : `- ${item.text}`
-  );
-}
-
-/**
- * Computes honest project readiness status without ever fabricating readiness:
- * critical blockers or unresolved contradictions strictly prevent "Ready for Client Review".
- */
-export function evaluateProjectReadiness({
-  analysis,
-  projectStatus,
-  scopeChanges,
-  reviewRequests,
-}: ReadinessEvaluationParams): ProjectReadinessResult {
-  const activeReqs = analysis.requirements.filter(
-    (r) => !r.dismissed && r.verification !== 'unverified'
-  );
-  const confirmedReqs = activeReqs.filter(
-    (r) => r.classification === 'confirmed' && (r.verification === 'verified' || r.userApproved)
-  );
-  const userApprovedReqs = activeReqs.filter((r) => r.userApproved);
-  const unclearReqs = activeReqs.filter((r) => r.classification === 'unclear');
-  const missingReqs = activeReqs.filter((r) => r.classification === 'missing');
-
-  const openQuestions = analysis.questions.filter((q) => q.status === 'open');
-  const openBlockerQuestions = openQuestions.filter((q) => q.priority === 'blocker');
-  const openImportantQuestions = openQuestions.filter((q) => q.priority === 'important');
-  const activeContradictions = analysis.contradictions.filter((c) => !c.dismissed);
-
-  const effectiveScopeChanges = scopeChanges ?? analysis.scopeChanges ?? [];
-  const pendingScopeChanges = effectiveScopeChanges.filter(
-    (sc) => sc.classification !== 'existing' && sc.decision === 'pending_review'
-  );
-
-  const blockers: string[] = [];
-  if (confirmedReqs.length === 0) {
-    blockers.push('No verified or user-approved confirmed requirements exist yet.');
-  }
-  if (activeContradictions.length > 0) {
-    blockers.push(
-      `${activeContradictions.length} unresolved contradiction${activeContradictions.length > 1 ? 's' : ''} between client statements.`
-    );
-  }
-  if (openBlockerQuestions.length > 0) {
-    blockers.push(
-      `${openBlockerQuestions.length} critical blocker question${openBlockerQuestions.length > 1 ? 's' : ''} remain open.`
-    );
-  }
-
-  const missingBlockerReqs = missingReqs.filter((r) => r.priority === 'blocker');
-  if (missingBlockerReqs.length > 0 && openBlockerQuestions.length === 0) {
-    blockers.push(
-      `${missingBlockerReqs.length} critical missing decision${missingBlockerReqs.length > 1 ? 's' : ''} unresolved.`
-    );
-  }
-
-  const openBlockersCount =
-    openBlockerQuestions.length +
-    activeContradictions.length +
-    (openBlockerQuestions.length === 0 ? missingBlockerReqs.length : 0);
-
-  const effectiveReviews = reviewRequests ?? analysis.reviewRequests ?? [];
-  const latestReview = effectiveReviews[effectiveReviews.length - 1];
-  const isClientApproved =
-    latestReview?.status === 'approved' && !latestReview.requiresReapproval;
-
-  let status: ProjectReadinessStatus;
-  if (isClientApproved && openBlockersCount === 0 && activeContradictions.length === 0) {
-    status = 'Client Approved';
-  } else if (projectStatus === 'scope_confirmed' && openBlockersCount === 0 && !latestReview?.requiresReapproval && effectiveReviews.some((r) => r.status === 'approved')) {
-    status = 'Client Approved';
-  } else if (
-    confirmedReqs.length === 0 ||
-    (analysis.clarity.score !== null && analysis.clarity.score < 40 && openBlockersCount > 0)
-  ) {
-    status = 'Not Ready';
-  } else if (
-    openBlockersCount > 0 ||
-    activeContradictions.length > 0 ||
-    unclearReqs.length > 0 ||
-    openImportantQuestions.length > 0 ||
-    pendingScopeChanges.length > 0 ||
-    (analysis.clarity.score !== null && analysis.clarity.score < 70)
-  ) {
-    status = 'Needs Clarification';
-  } else {
-    status = 'Ready for Client Review';
-  }
-
-  const canApproveForClient =
-    openBlockersCount === 0 &&
-    activeContradictions.length === 0 &&
-    confirmedReqs.length > 0;
-
-  let summary = '';
-  if (status === 'Client Approved') {
-    summary = 'Client confirmed the locked scope snapshot with zero open critical blockers.';
-  } else if (status === 'Ready for Client Review') {
-    summary =
-      'Zero critical blockers or contradictions remain; structured scope is ready to share for client approval.';
-  } else if (status === 'Not Ready') {
-    summary =
-      'Key verified requirements and foundational project decisions are missing before client review.';
-  } else {
-    summary =
-      'Some scope decisions, unclear clauses, or pending changes still require client confirmation.';
-  }
-
-  return {
-    status,
-    canApproveForClient,
-    clarityScore: analysis.clarity.score,
-    confirmedCount: confirmedReqs.length,
-    userApprovedCount: userApprovedReqs.length,
-    unclearCount: unclearReqs.length,
-    missingCount: missingReqs.length,
-    openBlockersCount,
-    openImportantCount: openImportantQuestions.length,
-    activeContradictionsCount: activeContradictions.length,
-    pendingScopeChangesCount: pendingScopeChanges.length,
-    blockers,
-    summary,
-  };
+  return items.map((item) => {
+    const fn =
+      footnoteByReqId && item.sourceRequirementId && footnoteByReqId[item.sourceRequirementId]
+        ? ` [${footnoteByReqId[item.sourceRequirementId]}]`
+        : '';
+    return checkbox ? `[${item.checked ? 'x' : ' '}] ${item.text}${fn}` : `- ${item.text}${fn}`;
+  });
 }
 
 /**
@@ -388,6 +279,7 @@ export function buildBriefPdfDocument({ title, analysis }: BuildBriefPdfParams):
     manualOverrides: analysis.manualBriefOverrides,
     deliverableChecks: analysis.deliverableChecks,
   });
+  const evidence = buildBriefEvidenceIndex(brief, analysis.requirements);
 
   const cleanTitle = (title || 'Project Scope Brief').trim();
   const scoreSummary =
@@ -414,9 +306,14 @@ export function buildBriefPdfDocument({ title, analysis }: BuildBriefPdfParams):
     {
       fontSize: 9,
       color: [71, 85, 105],
-      spaceAfter: 8,
+      spaceAfter: 4,
     }
   );
+  writeWrapped('Quotes were checked by software against the original message.', {
+    fontSize: 8.5,
+    color: [71, 85, 105],
+    spaceAfter: 8,
+  });
   drawRule([37, 99, 235], 1.5);
 
   // Core Decisions Summary
@@ -459,20 +356,27 @@ export function buildBriefPdfDocument({ title, analysis }: BuildBriefPdfParams):
 
   drawRule();
 
-  // 12 Structured Brief Sections
+  // 13 Structured Brief Sections
   const sections: Array<{ title: string; lines: string[] }> = [
     { title: '1. Project Overview', lines: [brief.overview || TBC_TEXT] },
-    { title: '2. Project Objectives', lines: formatSectionItems(brief.objectives) },
-    { title: '3. Confirmed Deliverables', lines: formatSectionItems(brief.deliverables, true) },
-    { title: '4. Functional Requirements', lines: formatSectionItems(brief.functional) },
-    { title: '5. Non-Functional Requirements', lines: formatSectionItems(brief.nonFunctional) },
-    { title: '6. Content and Responsibilities', lines: formatSectionItems(brief.responsibilities) },
-    { title: '7. Technical Requirements', lines: formatSectionItems(brief.technical) },
-    { title: '8. Timeline', lines: formatSectionItems(brief.timeline) },
-    { title: '9. Constraints & Budget', lines: formatSectionItems(brief.constraints) },
-    { title: '10. Open Questions', lines: formatSectionItems(brief.openQuestions) },
-    { title: '11. Missing Decisions', lines: formatSectionItems(brief.missingDecisions) },
-    { title: '12. Acceptance Criteria', lines: formatSectionItems(brief.acceptanceCriteria) },
+    { title: '2. Project Objectives', lines: formatSectionItems(brief.objectives, false, evidence.footnoteByReqId) },
+    { title: '3. Confirmed Deliverables', lines: formatSectionItems(brief.deliverables, true, evidence.footnoteByReqId) },
+    { title: '4. Functional Requirements', lines: formatSectionItems(brief.functional, false, evidence.footnoteByReqId) },
+    { title: '5. Non-Functional Requirements', lines: formatSectionItems(brief.nonFunctional, false, evidence.footnoteByReqId) },
+    { title: '6. Content and Responsibilities', lines: formatSectionItems(brief.responsibilities, false, evidence.footnoteByReqId) },
+    { title: '7. Technical Requirements', lines: formatSectionItems(brief.technical, false, evidence.footnoteByReqId) },
+    { title: '8. Timeline', lines: formatSectionItems(brief.timeline, false, evidence.footnoteByReqId) },
+    { title: '9. Constraints & Budget', lines: formatSectionItems(brief.constraints, false, evidence.footnoteByReqId) },
+    { title: '10. Open Questions', lines: formatSectionItems(brief.openQuestions, false, evidence.footnoteByReqId) },
+    { title: '11. Missing Decisions', lines: formatSectionItems(brief.missingDecisions, false, evidence.footnoteByReqId) },
+    { title: '12. Acceptance Criteria', lines: formatSectionItems(brief.acceptanceCriteria, false, evidence.footnoteByReqId) },
+    {
+      title: '13. Explicitly not required',
+      lines:
+        brief.explicitlyNotRequired.length > 0
+          ? formatSectionItems(brief.explicitlyNotRequired, false, evidence.footnoteByReqId)
+          : ['- None stated'],
+    },
   ];
 
   for (const section of sections) {
@@ -495,27 +399,57 @@ export function buildBriefPdfDocument({ title, analysis }: BuildBriefPdfParams):
     y += 4;
   }
 
-  // Verified Source Evidence Appendix
-  const confirmedWithEvidence = analysis.requirements.filter(
-    (r) =>
-      !r.dismissed &&
-      r.classification === 'confirmed' &&
-      (r.verification === 'verified' || r.userApproved)
-  );
-
-  if (confirmedWithEvidence.length > 0) {
-    drawRule();
-    writeWrapped('Evidence & Verification Reference', {
-      fontSize: 11.5,
-      bold: true,
-      color: [11, 37, 69],
+  // Evidence Appendix
+  drawRule();
+  writeWrapped('Evidence Appendix', {
+    fontSize: 11.5,
+    bold: true,
+    color: [11, 37, 69],
+    spaceAfter: 3,
+  });
+  writeWrapped('Quotes were checked by software against the original message.', {
+    fontSize: 8.5,
+    color: [71, 85, 105],
+    spaceAfter: 5,
+  });
+  if (evidence.entries.length === 0) {
+    writeWrapped('- No client-quoted items verified yet.', {
+      fontSize: 8.5,
+      color: [100, 116, 139],
+      indent: 6,
       spaceAfter: 4,
     });
-    for (const req of confirmedWithEvidence) {
-      const proof = req.quote
-        ? `"${req.quote}" (${req.verification === 'verified' ? `verified offset ${req.start}-${req.end}` : 'user approved'})`
-        : 'User approved requirement';
-      writeWrapped(`- ${req.description} — Source: ${proof}`, {
+  } else {
+    for (const entry of evidence.entries) {
+      writeWrapped(
+        `[${entry.index}] ${entry.requirement.description} — ${entry.quoteText} ${entry.offsetLabel} — Status: ${entry.statusLabel}`,
+        {
+          fontSize: 8.5,
+          color: [51, 65, 85],
+          indent: 6,
+          spaceAfter: 3,
+        }
+      );
+    }
+  }
+
+  writeWrapped('Not stated by the client', {
+    fontSize: 10,
+    bold: true,
+    color: [11, 37, 69],
+    spaceAfter: 3,
+  });
+  if (evidence.notStatedItems.length === 0) {
+    writeWrapped('- None', {
+      fontSize: 8.5,
+      color: [100, 116, 139],
+      indent: 6,
+      spaceAfter: 3,
+    });
+  } else {
+    for (const item of evidence.notStatedItems) {
+      const tag = item.classification === 'missing' ? 'Missing' : 'Suggested';
+      writeWrapped(`- [${tag}] ${item.description}`, {
         fontSize: 8.5,
         color: [71, 85, 105],
         indent: 6,
@@ -532,7 +466,7 @@ export function buildBriefPdfDocument({ title, analysis }: BuildBriefPdfParams):
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `BriefReady · Clarity Before Commitment · Page ${p} of ${totalPages}`,
+      `BriefReady · Make the scope clear before the work begins. · Page ${p} of ${totalPages}`,
       marginX,
       pageHeight - 24
     );
@@ -669,7 +603,7 @@ export function buildReadinessReportPdfDocument(params: BuildReadinessReportPdfP
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(203, 213, 225);
-  doc.text('Clarity Before Commitment · Evidence-Verified Scope Summary', textStartX, 74);
+  doc.text('Make the scope clear before the work begins. · Evidence-Verified Scope Summary', textStartX, 74);
 
   // Readiness Pill on Top-Right of Header
   const badgeColor: [number, number, number] =
@@ -733,6 +667,7 @@ export function buildReadinessReportPdfDocument(params: BuildReadinessReportPdfP
   const verifiedReqs = analysis.requirements.filter(
     (r) =>
       !r.dismissed &&
+      r.polarity !== 'exclude' &&
       r.classification === 'confirmed' &&
       (r.verification === 'verified' || r.userApproved)
   );
@@ -890,7 +825,7 @@ export function buildReadinessReportPdfDocument(params: BuildReadinessReportPdfP
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `BriefReady | Clarity Before Commitment | Readiness Certificate | Page ${p} of ${totalPages}`,
+      `BriefReady | Make the scope clear before the work begins. | Readiness Certificate | Page ${p} of ${totalPages}`,
       marginX,
       pageHeight - 22
     );
@@ -922,4 +857,229 @@ export async function downloadReadinessReportPdf(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   doc.save(`${slug || 'briefready'}-readiness-certificate.pdf`);
+}
+
+export function buildScopeAgreementPdfDocument(params: {
+  projectTitle: string;
+  scopeVersion: ScopeVersion;
+  changeRequests?: ChangeRequestRecord[];
+}): jsPDF {
+  const agreement = buildScopeAgreementDocument(params);
+  const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 48;
+  const maxWidth = pageWidth - marginX * 2;
+  let y = 52;
+
+  const ensureSpace = (neededHeight: number) => {
+    if (y + neededHeight > pageHeight - 54) {
+      doc.addPage();
+      y = 52;
+    }
+  };
+
+  const writeWrapped = (
+    text: string,
+    opts: {
+      fontSize?: number;
+      bold?: boolean;
+      color?: [number, number, number];
+      indent?: number;
+      lineHeight?: number;
+      spaceAfter?: number;
+    } = {}
+  ) => {
+    const {
+      fontSize = 10,
+      bold = false,
+      color = [15, 23, 42],
+      indent = 0,
+      lineHeight = fontSize * 1.4,
+      spaceAfter = 4,
+    } = opts;
+    drawSafeWrappedText(doc, text, {
+      marginX,
+      maxWidth,
+      fontSize,
+      bold,
+      color,
+      indent,
+      lineHeight,
+      ensureSpace,
+      getY: () => y,
+      setY: (nextY) => {
+        y = nextY;
+      },
+    });
+    y += spaceAfter;
+  };
+
+  const drawRule = (color: [number, number, number] = [226, 232, 240], thickness = 0.75) => {
+    ensureSpace(12);
+    doc.setDrawColor(color[0], color[1], color[2]);
+    doc.setLineWidth(thickness);
+    doc.line(marginX, y, pageWidth - marginX, y);
+    y += 12;
+  };
+
+  writeWrapped('BRIEFREADY · LOCKED SCOPE AGREEMENT', {
+    fontSize: 8.5,
+    bold: true,
+    color: [37, 99, 235],
+    spaceAfter: 4,
+  });
+  writeWrapped(agreement.projectTitle, {
+    fontSize: 19,
+    bold: true,
+    color: [11, 37, 69],
+    lineHeight: 23,
+    spaceAfter: 6,
+  });
+  writeWrapped(
+    `Version: v${agreement.version}   |   Locked: ${new Date(agreement.approvedAt).toLocaleDateString()}   |   Approved By: ${agreement.approvedBy}`,
+    {
+      fontSize: 9,
+      color: [71, 85, 105],
+      spaceAfter: 4,
+    }
+  );
+  writeWrapped('Quotes were checked by software against the original message.', {
+    fontSize: 8.5,
+    color: [71, 85, 105],
+    spaceAfter: 8,
+  });
+  drawRule([37, 99, 235], 1.5);
+
+  writeWrapped('Included', { fontSize: 12, bold: true, color: [11, 37, 69], spaceAfter: 4 });
+  if (agreement.included.length === 0) {
+    writeWrapped('- No confirmed items recorded in this version.', {
+      fontSize: 9.5,
+      color: [100, 116, 139],
+      indent: 6,
+    });
+  } else {
+    for (const item of agreement.included) {
+      const quoteStr = item.quote ? `"${item.quote}"` : 'User approved';
+      const offsetStr =
+        item.start !== null && item.end !== null ? `[${item.start}, ${item.end}]` : 'no offset';
+      writeWrapped(
+        `[${item.footnote}] ${item.description} — Source: ${quoteStr} (${offsetStr}, ${item.statusLabel})`,
+        { fontSize: 9.2, color: [15, 23, 42], indent: 6, spaceAfter: 4 }
+      );
+    }
+  }
+
+  drawRule();
+  if (agreement.notIncludedClientSaidNotNeeded.length > 0) {
+    writeWrapped('Not included (client said not needed)', {
+      fontSize: 12,
+      bold: true,
+      color: [11, 37, 69],
+      spaceAfter: 4,
+    });
+    for (const item of agreement.notIncludedClientSaidNotNeeded) {
+      const q = item.quote ? `"${item.quote}"` : 'User approved';
+      writeWrapped(`- [NOT NEEDED] ${item.description} — Source: ${q}`, {
+        fontSize: 9.2,
+        color: [71, 85, 105],
+        indent: 6,
+      });
+    }
+    drawRule();
+  }
+  writeWrapped('Not included until agreed', {
+    fontSize: 12,
+    bold: true,
+    color: [11, 37, 69],
+    spaceAfter: 4,
+  });
+  if (agreement.notIncludedUntilAgreed.length === 0) {
+    writeWrapped(
+      '- Any deliverables or features outside the Included section require a separate Change Request before work begins.',
+      { fontSize: 9.2, color: [71, 85, 105], indent: 6 }
+    );
+  } else {
+    for (const item of agreement.notIncludedUntilAgreed) {
+      writeWrapped(`- [${item.classification.toUpperCase()}] ${item.description}`, {
+        fontSize: 9.2,
+        color: [71, 85, 105],
+        indent: 6,
+      });
+    }
+  }
+
+  drawRule();
+  writeWrapped('Open questions', { fontSize: 12, bold: true, color: [11, 37, 69], spaceAfter: 4 });
+  if (agreement.openQuestions.length === 0) {
+    writeWrapped('- None open at the time this scope version was locked.', {
+      fontSize: 9.2,
+      color: [100, 116, 139],
+      indent: 6,
+    });
+  } else {
+    for (const q of agreement.openQuestions) {
+      writeWrapped(`- [${q.priority.toUpperCase()}] ${q.text}`, {
+        fontSize: 9.2,
+        color: [15, 23, 42],
+        indent: 6,
+      });
+    }
+  }
+
+  drawRule();
+  writeWrapped('How changes are handled', {
+    fontSize: 12,
+    bold: true,
+    color: [11, 37, 69],
+    spaceAfter: 4,
+  });
+  writeWrapped(
+    'Any request that adds, modifies, or removes work beyond this locked version is logged as a formal Change Request and only updates the active scope upon explicit approval.',
+    { fontSize: 9, color: [71, 85, 105], spaceAfter: 5 }
+  );
+  if (agreement.changesHandling.length === 0) {
+    writeWrapped('- No Change Requests recorded yet.', {
+      fontSize: 9.2,
+      color: [100, 116, 139],
+      indent: 6,
+    });
+  } else {
+    for (const cr of agreement.changesHandling) {
+      writeWrapped(
+        `- ${cr.title} (${cr.status.replace(/_/g, ' ')}, ${cr.versionTransition}) — ${cr.estimateSummary}. ${cr.estimateDisclaimer}`,
+        { fontSize: 9.2, color: [15, 23, 42], indent: 6, spaceAfter: 4 }
+      );
+    }
+  }
+
+  drawRule();
+  writeWrapped(agreement.disclaimer, { fontSize: 8.5, color: [100, 116, 139], spaceAfter: 4 });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    doc.text(
+      `BriefReady · Scope Agreement v${agreement.version} · Page ${p} of ${totalPages}`,
+      marginX,
+      pageHeight - 24
+    );
+  }
+  return doc;
+}
+
+export function downloadScopeAgreementPdf(params: {
+  projectTitle: string;
+  scopeVersion: ScopeVersion;
+  changeRequests?: ChangeRequestRecord[];
+}): void {
+  const doc = buildScopeAgreementPdfDocument(params);
+  const slug = (params.projectTitle || 'briefready-scope-agreement')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  doc.save(`${slug || 'briefready'}-scope-agreement-v${params.scopeVersion.version}.pdf`);
 }

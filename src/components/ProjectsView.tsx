@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   Edit2,
   FileEdit,
   FolderKanban,
@@ -13,10 +14,20 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { PROJECT_TYPE_LABELS, type ProjectStatus, type SavedProject } from '../engine';
+import {
+  PROJECT_TYPE_LABELS,
+  type PortableProjectData,
+  type ProjectStatus,
+  type SavedProject,
+} from '../engine/core';
 import type { Dictionary } from '../i18n';
 import { BrandMark } from './BrandMark';
+import {
+  downloadPortableProjectFile,
+  ProjectImportModal,
+} from './ProjectPortabilityControls';
 import {
   Badge,
   type BadgeTone,
@@ -43,6 +54,7 @@ interface ProjectsViewProps {
   onRenameOrStatus: (projectId: string, title: string, status: ProjectStatus) => Promise<void>;
   onDuplicateProject: (project: SavedProject) => Promise<void>;
   onDeleteProject: (project: SavedProject) => Promise<void>;
+  onImportProject?: (project: PortableProjectData) => Promise<void> | void;
 }
 
 const STATUS_LABELS: Record<ProjectStatus, string> = {
@@ -75,6 +87,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onRenameOrStatus,
   onDuplicateProject,
   onDeleteProject,
+  onImportProject,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
@@ -82,6 +95,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<SavedProject | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
@@ -133,7 +147,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <h1 className="text-2xl font-bold tracking-tight text-[#10243A] dark:text-white">
               {dict.projects.heading}
             </h1>
-            <p className="text-sm text-[#64748B] dark:text-slate-300 leading-relaxed max-w-md mx-auto">
+            <p className="text-sm text-[#475569] dark:text-slate-300 leading-relaxed max-w-md mx-auto">
               {dict.projects.signInPrompt}
             </p>
           </div>
@@ -144,8 +158,25 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <Button variant="outline" size="md" onClick={onStartNewAnalysis}>
               Continue temporary workspace
             </Button>
+            {onImportProject && (
+              <Button
+                variant="outline"
+                size="md"
+                leadingIcon={Upload}
+                onClick={() => setImportModalOpen(true)}
+              >
+                Import a project
+              </Button>
+            )}
           </div>
         </Card>
+        {onImportProject && (
+          <ProjectImportModal
+            open={importModalOpen}
+            onClose={() => setImportModalOpen(false)}
+            onConfirmImport={onImportProject}
+          />
+        )}
       </div>
     );
   }
@@ -162,13 +193,24 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             : undefined
         }
         actions={
-          <Button
-            variant="primary"
-            leadingIcon={Plus}
-            onClick={onStartNewAnalysis}
-          >
-            Create Project Brief
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onImportProject && (
+              <Button
+                variant="outline"
+                leadingIcon={Upload}
+                onClick={() => setImportModalOpen(true)}
+              >
+                Import a project
+              </Button>
+            )}
+            <Button
+              variant="primary"
+              leadingIcon={Plus}
+              onClick={onStartNewAnalysis}
+            >
+              Create Project Brief
+            </Button>
+          </div>
         }
       />
 
@@ -218,7 +260,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="relative flex-1 min-w-[220px] max-w-sm">
-              <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-[#475569] dark:text-slate-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
                 type="search"
                 value={searchQuery}
@@ -257,7 +299,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
           <Card padded={false} className="overflow-hidden">
             {filtered.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[#64748B] dark:text-slate-400">
+              <div className="p-8 text-center text-xs text-[#475569] dark:text-slate-400">
                 No saved projects match your search or filter.
               </div>
             ) : (
@@ -328,7 +370,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           </div>
                         )}
 
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B] dark:text-slate-400 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#475569] dark:text-slate-400 tabular-nums">
                           <span>{PROJECT_TYPE_LABELS[project.projectType]}</span>
                           <span aria-hidden="true">·</span>
                           <span>
@@ -364,6 +406,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             setRenamingId(project.id);
                             setRenameDraft(project.title);
                           }}
+                        />
+
+                        <IconButton
+                          label="Download project JSON"
+                          icon={Download}
+                          disabled={busyId === project.id}
+                          onClick={() => downloadPortableProjectFile(project)}
                         />
 
                         <IconButton
@@ -448,11 +497,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </>
         }
       >
-        <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           This permanently removes the saved project, original client text, requirements,
           questions, and audit history from Cloud Firestore. This action cannot be undone.
         </p>
       </Modal>
+
+      {onImportProject && (
+        <ProjectImportModal
+          open={importModalOpen}
+          onClose={() => setImportModalOpen(false)}
+          onConfirmImport={onImportProject}
+        />
+      )}
     </div>
   );
 };

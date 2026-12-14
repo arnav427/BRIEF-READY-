@@ -33,10 +33,12 @@ import {
 } from 'lucide-react';
 import {
   buildStructuredBrief,
-  downloadBriefAsPdf,
   formatBriefAsMarkdown,
+  formatBriefSummaryForWhatsApp,
   formatChecklistAsText,
   formatQuestionsForClient,
+  formatQuestionsForWhatsApp,
+  segmentGraphemesWithOffsets,
   sortQuestionsByPriority,
   TBC_TEXT,
   type AnalysisState,
@@ -46,9 +48,11 @@ import {
   type Classification,
   type Priority,
   type Requirement,
-} from '../engine';
+} from '../engine/core';
+import { MessageSquare } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { OfficialReplyComposer, type ReplyFocusSeed } from './OfficialReplyComposer';
+import { StatusBadge } from './StatusBadge';
 import { TimelineVisualization } from './TimelineVisualization';
 
 export type ReviewTabId =
@@ -92,6 +96,7 @@ interface ReviewPanelProps {
   onToggleDeliverableCheck: (itemId: string) => void;
   onResetBriefOverrides: () => void;
   onOpenReadinessReport?: () => void;
+  aiUnavailableNotice?: string | null;
 }
 
 const CLASSIFICATION_STYLES: Record<Classification, string> = {
@@ -115,8 +120,8 @@ const CLASSIFICATION_CARD_SURFACES: Record<Classification, string> = {
 const VERIFICATION_STYLES: Record<Requirement['verification'], string> = {
   verified: 'text-emerald-700 dark:text-emerald-400',
   needs_review: 'text-purple-700 dark:text-purple-400',
-  unverified: 'text-[#64748B] dark:text-slate-400',
-  not_applicable: 'text-[#64748B] dark:text-slate-400',
+  unverified: 'text-[#475569] dark:text-slate-400',
+  not_applicable: 'text-[#475569] dark:text-slate-400',
 };
 
 const CATEGORY_LABELS: Record<Category, string> = {
@@ -167,7 +172,54 @@ const BRIEF_LIST_SECTIONS: Array<{
   { key: 'openQuestions', title: '10. Open Questions' },
   { key: 'missingDecisions', title: '11. Missing Decisions' },
   { key: 'acceptanceCriteria', title: '12. Acceptance Criteria' },
+  { key: 'explicitlyNotRequired', title: '13. Explicitly not required' },
 ];
+
+function renderClauseQuoteWithFocus(req: Requirement): React.ReactNode {
+  const quote = req.quote;
+  if (!quote) return null;
+  if (
+    req.start === null ||
+    req.focusStart == null ||
+    req.focusEnd == null ||
+    req.focusEnd <= req.focusStart
+  ) {
+    return <>“{quote}”</>;
+  }
+  const relStart = req.focusStart - req.start;
+  const relEnd = req.focusEnd - req.start;
+  if (relStart < 0 || relEnd > quote.length || relEnd <= relStart) {
+    return <>“{quote}”</>;
+  }
+  const graphemes = segmentGraphemesWithOffsets(quote);
+  const parts: Array<{ text: string; bold: boolean }> = [];
+  for (const g of graphemes) {
+    const gStart = g.index;
+    const gEnd = g.index + g.segment.length;
+    const isBold = gStart < relEnd && gEnd > relStart;
+    const prev = parts[parts.length - 1];
+    if (prev && prev.bold === isBold) {
+      prev.text += g.segment;
+    } else {
+      parts.push({ text: g.segment, bold: isBold });
+    }
+  }
+  return (
+    <>
+      “
+      {parts.map((p, idx) =>
+        p.bold ? (
+          <strong key={idx} className="font-bold not-italic text-[#0F172A] dark:text-white">
+            {p.text}
+          </strong>
+        ) : (
+          <React.Fragment key={idx}>{p.text}</React.Fragment>
+        )
+      )}
+      ”
+    </>
+  );
+}
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -204,10 +256,11 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   onToggleDeliverableCheck,
   onResetBriefOverrides,
   onOpenReadinessReport,
+  aiUnavailableNotice,
 }) => {
   const [activeTab, setActiveTab] = useState<ReviewTabId>('review');
   const [replyFocusSeed, setReplyFocusSeed] = useState<ReplyFocusSeed | null>(null);
-  const [filterClass, setFilterClass] = useState<'all' | Classification>('all');
+  const [filterClass, setFilterClass] = useState<'all' | Classification | 'not_needed'>('all');
   const [showUnverifiedAi, setShowUnverifiedAi] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const [showChangeLog, setShowChangeLog] = useState(false);
@@ -218,6 +271,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   const [newReqDesc, setNewReqDesc] = useState('');
   const [newReqCat, setNewReqCat] = useState<Category>('deliverable');
   const [newReqClass, setNewReqClass] = useState<Classification>('confirmed');
+  const [manualReqError, setManualReqError] = useState<string | null>(null);
 
   // Inline requirement editing
   const [editingReqId, setEditingReqId] = useState<string | null>(null);
@@ -226,12 +280,15 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   // Question answer / edit / custom state
   const [answeringQId, setAnsweringQId] = useState<string | null>(null);
   const [answerDraft, setAnswerDraft] = useState('');
+  const [answerQError, setAnswerQError] = useState<string | null>(null);
   const [editingQId, setEditingQId] = useState<string | null>(null);
   const [editingQText, setEditingQText] = useState('');
+  const [editQError, setEditQError] = useState<string | null>(null);
   const [addingQ, setAddingQ] = useState(false);
   const [newQText, setNewQText] = useState('');
   const [newQPriority, setNewQPriority] = useState<Priority>('important');
   const [newQReason, setNewQReason] = useState('');
+  const [customQError, setCustomQError] = useState<string | null>(null);
 
   // Brief inline add item state
   const [addingBriefSection, setAddingBriefSection] = useState<
@@ -304,7 +361,11 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
     return analysis.requirements.filter((r) => {
       if (r.dismissed && !showDismissed) return false;
       if (r.verification === 'unverified' && !showUnverifiedAi) return false;
-      if (filterClass !== 'all' && r.classification !== filterClass) return false;
+      if (filterClass === 'not_needed') return r.polarity === 'exclude';
+      if (filterClass !== 'all') {
+        if (filterClass === 'confirmed' && r.polarity === 'exclude') return false;
+        if (r.classification !== filterClass) return false;
+      }
       return true;
     });
   }, [analysis.requirements, filterClass, showUnverifiedAi, showDismissed]);
@@ -314,10 +375,11 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       (r) => !r.dismissed && r.verification !== 'unverified'
     );
     return {
-      confirmed: active.filter((r) => r.classification === 'confirmed').length,
+      confirmed: active.filter((r) => r.classification === 'confirmed' && r.polarity !== 'exclude').length,
       unclear: active.filter((r) => r.classification === 'unclear').length,
       missing: active.filter((r) => r.classification === 'missing').length,
       suggested: active.filter((r) => r.classification === 'suggested').length,
+      notNeeded: active.filter((r) => r.polarity === 'exclude').length,
     };
   }, [analysis.requirements]);
 
@@ -339,7 +401,12 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
   const handleSaveManualReq = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newReqDesc.trim()) return;
+    if (!newReqDesc.trim()) {
+      setManualReqError('Describe the requirement before adding it.');
+      document.getElementById('manual-req-desc-input')?.focus();
+      return;
+    }
+    setManualReqError(null);
     onAddManualRequirement({
       description: newReqDesc.trim(),
       category: newReqCat,
@@ -351,7 +418,12 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
   const handleSaveCustomQuestion = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newQText.trim()) return;
+    if (!newQText.trim()) {
+      setCustomQError('Enter a question for your client before adding it.');
+      document.getElementById('custom-q-text-input')?.focus();
+      return;
+    }
+    setCustomQError(null);
     onAddCustomQuestion({
       text: newQText.trim(),
       priority: newQPriority,
@@ -380,7 +452,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
     if (req.verification === 'verified') {
       return { label: 'Client stated (verbatim)', tone: 'text-emerald-700 dark:text-emerald-300' };
     }
-    return { label: 'Rule detected', tone: 'text-[#64748B] dark:text-slate-400' };
+    return { label: 'Rule detected', tone: 'text-[#475569] dark:text-slate-400' };
   };
 
   const getClassificationReasonText = (req: Requirement): string => {
@@ -432,29 +504,35 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       >
         {/* Top Metadata Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className={`font-bold ${CLASSIFICATION_STYLES[req.classification]}`}>
-              {dict.status[req.classification]}
-            </span>
-            <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1 text-[#10243A] dark:text-slate-300 font-medium">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              status={req.polarity === 'exclude' ? 'not_needed' : req.classification}
+              label={
+                req.polarity === 'exclude'
+                  ? 'Not needed'
+                  : dict.status[req.classification]
+              }
+            />
+            <span className="inline-flex items-center gap-1 text-[#0F172A] dark:text-slate-200 font-medium">
               <CategoryIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#38BDF8]" />
               <span>{CATEGORY_LABELS[req.category]}</span>
             </span>
-            <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-              ·
-            </span>
-            <span className={`font-medium ${VERIFICATION_STYLES[req.verification]}`}>
-              {dict.status[req.verification]}
-              {req.similarity !== undefined && req.verification === 'needs_review'
-                ? ` (${Math.round(req.similarity * 100)}%)`
-                : ''}
-            </span>
-            <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
-              ·
-            </span>
+            {req.verification !== 'not_applicable' && (
+              <StatusBadge
+                status={
+                  req.verification === 'verified'
+                    ? 'confirmed'
+                    : req.verification === 'needs_review'
+                      ? 'needs_review'
+                      : 'unverified'
+                }
+                label={
+                  req.similarity !== undefined && req.verification === 'needs_review'
+                    ? `${dict.status[req.verification]} (${Math.round(req.similarity * 100)}%)`
+                    : dict.status[req.verification]
+                }
+              />
+            )}
             <span className={`font-medium ${provenance.tone}`}>{provenance.label}</span>
             {req.priority && (
               <>
@@ -472,7 +550,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       ? 'text-rose-700 dark:text-rose-300'
                       : req.priority === 'important'
                         ? 'text-amber-700 dark:text-amber-300'
-                        : 'text-[#64748B] dark:text-slate-400'
+                        : 'text-[#475569] dark:text-slate-400'
                   } ${req.impactScore ? 'cursor-help' : ''}`}
                 >
                   {req.priority === 'blocker'
@@ -516,7 +594,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 onClick={() => openReplyForItem(req.id, req.quote ?? req.description)}
                 title="Draft official reply addressing this item"
                 aria-label="Draft official reply for requirement"
-                className="p-1.5 rounded-lg text-[#64748B] hover:text-[#2563EB] dark:hover:text-[#22D3EE] hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
+                className="p-1.5 rounded-lg text-[#475569] dark:text-slate-300 hover:text-[#2563EB] dark:hover:text-[#22D3EE] hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
               >
                 <Reply className="w-3.5 h-3.5" />
               </button>
@@ -529,7 +607,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 setEditingReqText(req.description);
               }}
               aria-label="Edit requirement description"
-              className="p-1.5 rounded-lg text-[#64748B] hover:text-[#10243A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
+              className="p-1.5 rounded-lg text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
             >
               <Edit2 className="w-3.5 h-3.5" />
             </button>
@@ -538,7 +616,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onUpdateRequirement(req.id, { dismissed: !req.dismissed })}
-                className="px-2 py-1 text-[11px] font-medium rounded-lg text-[#64748B] hover:text-[#10243A] dark:hover:text-white"
+                className="px-2 py-1 text-[11px] font-medium rounded-lg text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
               >
                 {req.dismissed ? 'Restore' : 'Dismiss'}
               </button>
@@ -547,7 +625,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 type="button"
                 onClick={() => onDeleteRequirement(req.id)}
                 aria-label="Delete requirement"
-                className="p-1.5 rounded-lg text-[#64748B] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
+                className="p-1.5 rounded-lg text-[#475569] dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white/70 dark:hover:bg-[#071A33] transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -579,7 +657,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
             <button
               type="button"
               onClick={() => setEditingReqId(null)}
-              className="px-2 py-1.5 text-xs text-[#64748B]"
+              className="px-2 py-1.5 text-xs text-[#475569] dark:text-slate-300"
             >
               Cancel
             </button>
@@ -588,7 +666,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
           <p className="text-sm font-semibold text-[#10243A] dark:text-white leading-snug">
             {req.description}
             {req.translatedDescription && (
-              <span className="ml-2 text-[11px] font-normal text-[#64748B] dark:text-slate-400">
+              <span className="ml-2 text-[11px] font-normal text-[#475569] dark:text-slate-400">
                 (Translated explanation)
               </span>
             )}
@@ -597,12 +675,17 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
         {/* Verbatim original quotation */}
         {req.quote && (
-          <div className="mt-2.5 px-3 py-2 rounded-lg bg-white/80 dark:bg-[#071A33]/80 border border-slate-200/80 dark:border-[#1E3A5F] text-xs text-[#10243A] dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div className="mt-2.5 px-3 py-2 rounded-lg bg-white/85 dark:bg-[#071A33]/85 border border-slate-200/80 dark:border-[#1E3A5F] text-[13px] text-[#0F172A] dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
             <span dir="auto" className="italic">
-              “{req.quote}”
+              {req.source === 'client_question' && (
+                <span className="not-italic font-semibold text-[#B45309] dark:text-amber-300 mr-1.5">
+                  The client asked:
+                </span>
+              )}
+              {renderClauseQuoteWithFocus(req)}
             </span>
             {req.start !== null && req.end !== null && (
-              <span className="font-mono text-[11px] text-[#2563EB] dark:text-[#22D3EE] tabular-nums">
+              <span className="font-mono text-xs text-[#2563EB] dark:text-[#22D3EE] tabular-nums">
                 offset {req.start}–{req.end}
                 {req.multipleMatches ? ' · multiple matches' : ''}
               </span>
@@ -650,7 +733,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
         {/* Reason / Classification Explanation + Expandable Impact Details */}
         <div className="mt-2 space-y-1.5">
-          <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+          <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
             <span className="font-medium text-[#10243A] dark:text-slate-200">Why classified:</span>{' '}
             {reasonText}
           </p>
@@ -725,7 +808,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 className={`relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'text-[#2563EB] dark:text-[#22D3EE]'
-                    : 'text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-slate-100'
+                    : 'text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-slate-100'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -734,8 +817,8 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                   <span
                     className={`px-1.5 py-0.2 rounded-md font-mono text-[10px] tabular-nums ${
                       active
-                        ? 'bg-[#2563EB]/15 text-[#2563EB] dark:bg-[#22D3EE]/15 dark:text-[#22D3EE]'
-                        : 'bg-slate-200/70 dark:bg-[#13325C] text-[#64748B] dark:text-slate-300'
+                        ? 'bg-[#2563EB]/15 text-[#1D4ED8] dark:bg-[#22D3EE]/15 dark:text-[#38BDF8]'
+                        : 'bg-slate-200/70 dark:bg-[#13325C] text-[#475569] dark:text-slate-300'
                     }`}
                   >
                     {tab.count}
@@ -765,6 +848,78 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       {/* TAB 1: REVIEW */}
       {activeTab === 'review' && (
         <div className="p-4 sm:p-5 space-y-4">
+          {(analysis.truncationNotice || analysis.truncated) && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-amber-50/85 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-xs font-medium text-amber-900 dark:text-amber-200 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {analysis.truncationNotice ??
+                  'Showing the first 150 items; split a very long request into parts'}
+              </span>
+            </div>
+          )}
+
+          {analysis.isUnanalysable && (
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800/80 text-xs text-amber-950 dark:text-amber-200 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <div className="space-y-1">
+                <div className="font-bold">Unanalysable or non-project input detected</div>
+                <p className="leading-relaxed">
+                  {analysis.inputQualityWarning ||
+                    'BriefReady did not detect readable project sentences or requirements, so no scope items or gap checklists were invented. Paste a real client brief to begin.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Deterministic vs AI-Enhanced Mode Provenance Banner */}
+          <div
+            data-testid="analysis-mode-banner"
+            className="p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD]/80 dark:bg-[#071A33]/75 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-semibold ${
+                  analysis.aiUsed
+                    ? 'bg-[#2563EB]/12 text-[#1D4ED8] dark:bg-[#22D3EE]/15 dark:text-[#38BDF8]'
+                    : 'bg-emerald-500/12 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300'
+                }`}
+              >
+                {analysis.aiUsed ? (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>AI-Enhanced Analysis</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>Deterministic Analysis (Local Rules)</span>
+                  </>
+                )}
+              </span>
+              <span className="text-[#475569] dark:text-slate-300">
+                {analysis.aiUsed
+                  ? 'Local deterministic rules + quote-verified AI enhancements.'
+                  : '100% local deterministic rules — every extraction matches exact source quotes.'}
+              </span>
+            </div>
+          </div>
+
+          {aiUnavailableNotice && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-amber-50/85 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{aiUnavailableNotice}</span>
+            </div>
+          )}
+
           {analysis.aiNotice && (
             <div className="p-3 rounded-xl bg-[#F5F8FD] dark:bg-[#071A33] border border-slate-200 dark:border-[#1E3A5F] text-xs text-[#10243A] dark:text-slate-200">
               {analysis.aiNotice}
@@ -816,16 +971,19 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                   { key: 'unclear', label: `Unclear (${counts.unclear})` },
                   { key: 'missing', label: `Missing (${counts.missing})` },
                   { key: 'suggested', label: `Suggested (${counts.suggested})` },
+                  ...(counts.notNeeded > 0
+                    ? [{ key: 'not_needed' as const, label: `Not needed (${counts.notNeeded})` }]
+                    : []),
                 ] as const
               ).map((f) => (
                 <button
                   key={f.key}
                   type="button"
                   onClick={() => setFilterClass(f.key)}
-                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                  className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                     filterClass === f.key
                       ? 'bg-[#2563EB] text-white shadow-xs'
-                      : 'text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white'
+                      : 'text-[#475569] dark:text-slate-300 hover:text-[#0F172A] dark:hover:text-white'
                   }`}
                 >
                   {f.label}
@@ -846,19 +1004,33 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
           {addingReq && (
             <form
               onSubmit={handleSaveManualReq}
+              noValidate
               className="p-4 rounded-xl border border-slate-200 dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] space-y-2.5"
             >
               <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                 Add manual requirement (marked User approved, no auto-verification)
               </div>
               <input
+                id="manual-req-desc-input"
                 type="text"
                 value={newReqDesc}
-                onChange={(e) => setNewReqDesc(e.target.value)}
+                aria-invalid={Boolean(manualReqError)}
+                onChange={(e) => {
+                  setNewReqDesc(e.target.value);
+                  if (manualReqError) setManualReqError(null);
+                }}
                 placeholder="Describe the requirement or clarification..."
-                required
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white"
+                className={`w-full px-3 py-1.5 text-xs rounded-lg border bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white ${
+                  manualReqError
+                    ? 'border-rose-400 dark:border-rose-600'
+                    : 'border-slate-200 dark:border-[#1E3A5F]'
+                }`}
               />
+              {manualReqError && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {manualReqError}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={newReqCat}
@@ -890,7 +1062,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setAddingReq(false)}
-                  className="px-2.5 py-1.5 text-xs text-[#64748B]"
+                  className="px-2.5 py-1.5 text-xs text-[#475569] dark:text-slate-300"
                 >
                   Cancel
                 </button>
@@ -900,7 +1072,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
           <div className="space-y-3">
             {visibleRequirements.length === 0 ? (
-              <p className="text-xs text-[#64748B] dark:text-slate-400 py-6 text-center">
+              <p className="text-xs text-[#475569] dark:text-slate-400 py-6 text-center">
                 No items match this filter.
               </p>
             ) : (
@@ -914,7 +1086,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowUnverifiedAi((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white"
+                  className="inline-flex items-center gap-1.5 text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white"
                 >
                   {showUnverifiedAi ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   <span>
@@ -926,7 +1098,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowDismissed((v) => !v)}
-                  className="inline-flex items-center gap-1.5 text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white"
+                  className="inline-flex items-center gap-1.5 text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white"
                 >
                   <span>
                     {showDismissed ? 'Hide' : 'Show'} dismissed items ({dismissedItems.length})
@@ -951,7 +1123,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                     <div className="font-semibold text-[#10243A] dark:text-white">
                       {risk.label}
                     </div>
-                    <p className="text-[#64748B] dark:text-slate-400">{risk.impactNote}</p>
+                    <p className="text-[#475569] dark:text-slate-400">{risk.impactNote}</p>
                   </div>
                 ))}
               </div>
@@ -963,7 +1135,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setShowChangeLog((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
               >
                 <History className="w-3.5 h-3.5" />
                 <span>Change Log ({analysis.changeLog.length})</span>
@@ -978,7 +1150,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                   {[...analysis.changeLog].reverse().map((entry) => (
                     <div
                       key={entry.id}
-                      className="p-2.5 rounded-lg bg-[#F5F8FD] dark:bg-[#071A33] border border-slate-200 dark:border-[#1E3A5F] text-[#64748B] dark:text-slate-300"
+                      className="p-2.5 rounded-lg bg-[#F5F8FD] dark:bg-[#071A33] border border-slate-200 dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300"
                     >
                       <span className="text-slate-400">
                         {new Date(entry.timestamp).toLocaleTimeString()} ·{' '}
@@ -998,7 +1170,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       {activeTab === 'brief' && (
         <div className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#1E3A5F]">
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#475569] dark:text-slate-400">
               Built strictly from verified Confirmed or user-approved items. Unresolved fields show “{TBC_TEXT}”.
             </p>
             <div className="flex flex-wrap items-center gap-2">
@@ -1011,6 +1183,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       projectType: analysis.projectType,
                       brief,
                       clarity: analysis.clarity,
+                      requirements: analysis.requirements,
                     }),
                     'Project brief'
                   )
@@ -1019,6 +1192,28 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Copy brief</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const wa = formatBriefSummaryForWhatsApp({
+                    title: projectTitle || 'Project Scope Brief',
+                    projectType: analysis.projectType,
+                    brief,
+                    clarity: analysis.clarity,
+                    outputLanguage: analysis.outputLanguage,
+                  });
+                  void copyToClipboard(
+                    wa.parts[0] ?? wa.text,
+                    wa.parts.length > 1
+                      ? `WhatsApp brief summary (part 1 of ${wa.parts.length})`
+                      : 'WhatsApp brief summary'
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap shrink-0"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Copy as WhatsApp message</span>
               </button>
               <button
                 type="button"
@@ -1040,6 +1235,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       projectType: analysis.projectType,
                       brief,
                       clarity: analysis.clarity,
+                      requirements: analysis.requirements,
                     }),
                     'text/markdown;charset=utf-8'
                   )
@@ -1059,6 +1255,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       projectType: analysis.projectType,
                       brief,
                       clarity: analysis.clarity,
+                      requirements: analysis.requirements,
                     })
                   )
                 }
@@ -1070,11 +1267,13 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  downloadBriefAsPdf({
-                    title: projectTitle || 'Project Scope Brief',
-                    analysis,
+                  void import('../engine/pdfExport').then(({ downloadBriefAsPdf }) => {
+                    downloadBriefAsPdf({
+                      title: projectTitle || 'Project Scope Brief',
+                      analysis,
+                    });
+                    flashFeedback('Project brief PDF downloaded.');
                   });
-                  flashFeedback('Project brief PDF downloaded.');
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0"
               >
@@ -1096,7 +1295,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                   type="button"
                   onClick={onResetBriefOverrides}
                   title="Regenerate brief from current confirmed items"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#64748B] hover:text-[#10243A] dark:hover:text-white"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>Reset edits</span>
@@ -1147,7 +1346,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                   </div>
 
                   {items.length === 0 ? (
-                    <p className="text-xs italic text-[#64748B] dark:text-slate-400">{TBC_TEXT}</p>
+                    <p className="text-xs italic text-[#475569] dark:text-slate-400">{TBC_TEXT}</p>
                   ) : (
                     <ul className="space-y-1.5">
                       {items.map((item) => (
@@ -1222,7 +1421,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setAddingBriefSection(null)}
-                        className="px-2 py-1.5 text-xs text-[#64748B]"
+                        className="px-2 py-1.5 text-xs text-[#475569] dark:text-slate-300"
                       >
                         Cancel
                       </button>
@@ -1239,7 +1438,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       {activeTab === 'questions' && (
         <div className="p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200 dark:border-[#1E3A5F]">
-            <p className="text-xs text-[#64748B] dark:text-slate-400">
+            <p className="text-xs text-[#475569] dark:text-slate-400">
               Ranked by transparent impact score. Nothing is sent automatically — copy or export when ready.
             </p>
             <div className="flex flex-wrap items-center gap-2">
@@ -1258,6 +1457,26 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
               >
                 <Reply className="w-3.5 h-3.5" />
                 <span>Compose Official Reply</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const wa = formatQuestionsForWhatsApp({
+                    questions: sortedQuestions,
+                    projectTitle,
+                    outputLanguage: analysis.outputLanguage,
+                  });
+                  void copyToClipboard(
+                    wa.parts[0] ?? wa.text,
+                    wa.parts.length > 1
+                      ? `WhatsApp questions (part 1 of ${wa.parts.length})`
+                      : 'WhatsApp questions'
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap shrink-0"
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Copy as WhatsApp message</span>
               </button>
               <button
                 type="button"
@@ -1288,19 +1507,61 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
             </div>
           </div>
 
+          {(() => {
+            const waQ = formatQuestionsForWhatsApp({
+              questions: sortedQuestions,
+              projectTitle,
+              outputLanguage: analysis.outputLanguage,
+            });
+            if (waQ.parts.length <= 1) return null;
+            return (
+              <div className="p-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/60 flex flex-wrap items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+                <span>
+                  WhatsApp message split into {waQ.parts.length} parts (each under 3,500 chars):
+                </span>
+                {waQ.parts.map((part, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() =>
+                      copyToClipboard(part, `WhatsApp part ${idx + 1}/${waQ.parts.length}`)
+                    }
+                    className="px-2 py-1 rounded-md bg-white dark:bg-[#071A33] border border-emerald-300 dark:border-emerald-800 font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-900/40"
+                  >
+                    Copy ({idx + 1}/{waQ.parts.length})
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
           {addingQ && (
             <form
               onSubmit={handleSaveCustomQuestion}
+              noValidate
               className="p-3.5 rounded-xl border border-slate-200 dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] space-y-2.5"
             >
               <input
+                id="custom-q-text-input"
                 type="text"
                 value={newQText}
-                onChange={(e) => setNewQText(e.target.value)}
+                aria-invalid={Boolean(customQError)}
+                onChange={(e) => {
+                  setNewQText(e.target.value);
+                  if (customQError) setCustomQError(null);
+                }}
                 placeholder="Write a polite, clear question for your client..."
-                required
-                className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white"
+                className={`w-full px-3 py-1.5 text-xs rounded-lg border bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white ${
+                  customQError
+                    ? 'border-rose-400 dark:border-rose-600'
+                    : 'border-slate-200 dark:border-[#1E3A5F]'
+                }`}
               />
+              {customQError && (
+                <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {customQError}
+                </p>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={newQPriority}
@@ -1327,7 +1588,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setAddingQ(false)}
-                  className="px-2 py-1.5 text-xs text-[#64748B]"
+                  className="px-2 py-1.5 text-xs text-[#475569] dark:text-slate-300"
                 >
                   Cancel
                 </button>
@@ -1361,40 +1622,66 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <div className="space-y-1 flex-1 min-w-0">
                           {editingQId === q.id ? (
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="text"
-                                value={editingQText}
-                                onChange={(e) => setEditingQText(e.target.value)}
-                                className="flex-1 px-2.5 py-1 text-xs rounded-lg border border-slate-200 dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (editingQText.trim()) {
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={editingQText}
+                                  aria-invalid={Boolean(editQError)}
+                                  onChange={(e) => {
+                                    setEditingQText(e.target.value);
+                                    if (editQError) setEditQError(null);
+                                  }}
+                                  className={`flex-1 px-2.5 py-1 text-xs rounded-lg border bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white ${
+                                    editQError
+                                      ? 'border-rose-400 dark:border-rose-600'
+                                      : 'border-slate-200 dark:border-[#1E3A5F]'
+                                  }`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!editingQText.trim()) {
+                                      setEditQError('Question text cannot be empty.');
+                                      return;
+                                    }
+                                    setEditQError(null);
                                     onUpdateQuestion(q.id, editingQText.trim());
-                                  }
-                                  setEditingQId(null);
-                                }}
-                                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#2563EB] text-white"
-                              >
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setEditingQId(null)}
-                                className="px-2 py-1 text-xs text-[#64748B]"
-                              >
-                                Cancel
-                              </button>
+                                    setEditingQId(null);
+                                  }}
+                                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#2563EB] text-white"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditQError(null);
+                                    setEditingQId(null);
+                                  }}
+                                  className="px-2 py-1 text-xs text-[#475569] dark:text-slate-300"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                              {editQError && (
+                                <p role="alert" className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                                  {editQError}
+                                </p>
+                              )}
                             </div>
                           ) : (
-                            <p className="text-sm font-semibold text-[#10243A] dark:text-white leading-snug">
+                            <p className="text-sm font-semibold text-[#0F172A] dark:text-white leading-snug">
+                              {q.source === 'client_question' && (
+                                <span className="text-xs font-semibold text-[#B45309] dark:text-amber-300 mr-1.5">
+                                  The client asked:
+                                </span>
+                              )}
                               {q.text}
                             </p>
                           )}
 
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#475569] dark:text-slate-400">
                             <span>{q.reason}</span>
                             <span aria-hidden="true">·</span>
                             <span>Expected: {q.expectedAnswer.replace('_', ' ')}</span>
@@ -1470,37 +1757,56 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                           </button>
                         </div>
                       ) : answeringQId === q.id ? (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="text"
-                            value={answerDraft}
-                            onChange={(e) => setAnswerDraft(e.target.value)}
-                            placeholder="Record the client's confirmed answer..."
-                            className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (answerDraft.trim()) {
+                        <div className="space-y-1 pt-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              value={answerDraft}
+                              aria-invalid={Boolean(answerQError)}
+                              onChange={(e) => {
+                                setAnswerDraft(e.target.value);
+                                if (answerQError) setAnswerQError(null);
+                              }}
+                              placeholder="Record the client's confirmed answer..."
+                              className={`flex-1 min-w-[200px] px-2.5 py-1.5 text-xs rounded-lg border bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white ${
+                                answerQError
+                                  ? 'border-rose-400 dark:border-rose-600'
+                                  : 'border-slate-200 dark:border-[#1E3A5F]'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!answerDraft.trim()) {
+                                  setAnswerQError('Enter the client answer before approving.');
+                                  return;
+                                }
+                                setAnswerQError(null);
                                 onAnswerQuestion(q.id, answerDraft.trim());
                                 setAnsweringQId(null);
                                 setAnswerDraft('');
-                              }
-                            }}
-                            className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-                          >
-                            Approve answer
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setAnsweringQId(null);
-                              setAnswerDraft('');
-                            }}
-                            className="px-2 py-1.5 text-xs text-[#64748B]"
-                          >
-                            Cancel
-                          </button>
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
+                            >
+                              Approve answer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAnswerQError(null);
+                                setAnsweringQId(null);
+                                setAnswerDraft('');
+                              }}
+                              className="px-2 py-1.5 text-xs text-[#475569] dark:text-slate-300"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                          {answerQError && (
+                            <p role="alert" className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                              {answerQError}
+                            </p>
+                          )}
                         </div>
                       ) : (
                         <div className="flex items-center gap-3 pt-1 text-xs">
@@ -1522,7 +1828,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                                 : undefined;
                               openReplyForItem(q.id, linked?.quote ?? q.text);
                             }}
-                            className="inline-flex items-center gap-1 text-[#64748B] dark:text-slate-300 hover:text-[#2563EB] dark:hover:text-[#22D3EE]"
+                            className="inline-flex items-center gap-1 text-[#475569] dark:text-slate-300 hover:text-[#2563EB] dark:hover:text-[#22D3EE]"
                           >
                             <Reply className="w-3 h-3" />
                             <span>Reply to officer</span>
@@ -1535,7 +1841,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                                 q.status === 'dismissed' ? 'reopen' : 'dismiss'
                               )
                             }
-                            className="text-[#64748B] hover:text-[#10243A] dark:hover:text-white"
+                            className="text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
                           >
                             {q.status === 'dismissed' ? 'Restore question' : 'Dismiss'}
                           </button>
@@ -1582,13 +1888,13 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       {/* TAB 6: TRACEABILITY MAP */}
       {activeTab === 'traceability' && (
         <div className="p-4 sm:p-5 space-y-3">
-          <p className="text-xs text-[#64748B] dark:text-slate-400">
+          <p className="text-xs text-[#475569] dark:text-slate-400">
             Every item linked directly to its original quotation, verification status, source offset, and open clarification question.
           </p>
           <div className="overflow-x-auto border border-slate-200 dark:border-[#1E3A5F] rounded-xl">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-200 dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#64748B] dark:text-slate-300">
+                <tr className="border-b border-slate-200 dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#475569] dark:text-slate-300">
                   <th className="py-2.5 px-3 font-semibold">Requirement</th>
                   <th className="py-2.5 px-3 font-semibold">Original Quote</th>
                   <th className="py-2.5 px-3 font-semibold">Verification</th>
@@ -1613,11 +1919,11 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                       >
                         <td className="py-2.5 px-3 text-[#10243A] dark:text-white max-w-[220px]">
                           <div className="font-semibold">{r.description}</div>
-                          <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                          <div className="text-[11px] text-[#475569] dark:text-slate-400">
                             {CATEGORY_LABELS[r.category]}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-[#64748B] dark:text-slate-300 max-w-[200px]">
+                        <td className="py-2.5 px-3 text-[#475569] dark:text-slate-300 max-w-[200px]">
                           {r.quote ? (
                             <div>
                               <span dir="auto" className="italic">
@@ -1639,7 +1945,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                         <td className={`py-2.5 px-3 font-semibold ${CLASSIFICATION_STYLES[r.classification]}`}>
                           {dict.status[r.classification]}
                         </td>
-                        <td className="py-2.5 px-3 text-[#64748B] dark:text-slate-400 max-w-[220px]">
+                        <td className="py-2.5 px-3 text-[#475569] dark:text-slate-400 max-w-[220px]">
                           {linkedQ ? (
                             <div>
                               <span>{linkedQ.text}</span>

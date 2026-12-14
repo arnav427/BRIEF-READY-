@@ -70,7 +70,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
                   >
                     Keyboard Shortcuts
                   </h2>
-                  <p className="text-xs text-[#64748B] dark:text-slate-400">
+                  <p className="text-xs text-[#475569] dark:text-slate-400">
                     Power-user hotkeys across your BriefReady workspace ({isMac ? 'macOS' : 'Windows / Linux'}).
                   </p>
                 </div>
@@ -97,7 +97,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
                       <h3 className="text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:text-[#22D3EE]">
                         {group.title}
                       </h3>
-                      <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                      <p className="text-[11px] text-[#475569] dark:text-slate-400 mt-0.5">
                         {group.subtitle}
                       </p>
                     </div>
@@ -114,7 +114,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
                               <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                                 {item.label}
                               </div>
-                              <div className="text-[11px] text-[#64748B] dark:text-slate-400 truncate">
+                              <div className="text-[11px] text-[#475569] dark:text-slate-400 truncate">
                                 {item.description}
                               </div>
                             </div>
@@ -123,7 +123,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
                               {keys.map((k, idx) => (
                                 <React.Fragment key={`${item.id}_${idx}`}>
                                   {idx > 0 && item.category === 'navigation' && (
-                                    <span className="text-[10px] text-[#64748B] dark:text-slate-500 px-0.5">
+                                    <span className="text-[10px] text-[#475569] dark:text-slate-500 px-0.5">
                                       then
                                     </span>
                                   )}
@@ -142,7 +142,7 @@ export const KeyboardShortcutsModal: React.FC<KeyboardShortcutsModalProps> = ({
               })}
             </div>
 
-            <div className="px-6 py-3.5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 bg-[#F5F8FD]/70 dark:bg-[#071A33]/50 text-xs text-[#64748B] dark:text-slate-400">
+            <div className="px-6 py-3.5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2 bg-[#F5F8FD]/70 dark:bg-[#071A33]/50 text-xs text-[#475569] dark:text-slate-400">
               <span>
                 Tip: Press <kbd className="px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] font-mono text-[11px]">?</kbd> anytime outside text inputs to toggle this guide.
               </span>

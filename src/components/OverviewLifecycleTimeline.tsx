@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -19,7 +19,7 @@ import {
   type AnalysisState,
   type ProjectStatus,
   type SavedProject,
-} from '../engine';
+} from '../engine/core';
 import type { WorkspacePageId } from './AppShell';
 import { Button, Card, SectionHeader } from './ui';
 
@@ -492,14 +492,14 @@ const NODE_RING_CLASS: Record<MilestoneStatus, string> = {
   attention:
     'bg-amber-500 text-white border-amber-500 ring-4 ring-amber-500/15 shadow-xs',
   upcoming:
-    'bg-[#F5F8FD] dark:bg-[#071A33] text-[#64748B] dark:text-slate-400 border-[#CBD5E1] dark:border-[#1E3A5F]',
+    'bg-[#F5F8FD] dark:bg-[#071A33] text-[#475569] dark:text-slate-400 border-[#CBD5E1] dark:border-[#1E3A5F]',
 };
 
 const STATUS_TEXT_CLASS: Record<MilestoneStatus, string> = {
   completed: 'text-emerald-700 dark:text-emerald-400',
   current: 'text-[#2563EB] dark:text-[#38BDF8]',
   attention: 'text-amber-700 dark:text-amber-300',
-  upcoming: 'text-[#64748B] dark:text-slate-400',
+  upcoming: 'text-[#475569] dark:text-slate-400',
 };
 
 export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps> = ({
@@ -553,10 +553,29 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
   }, [milestones]);
 
   const [selectedStageIdx, setSelectedStageIdx] = useState<number>(defaultFocusedIdx);
+  const stageButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     setSelectedStageIdx(defaultFocusedIdx);
   }, [currentSource.sourceKey, defaultFocusedIdx]);
+
+  const handleStageKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      nextIdx = (idx + 1) % milestones.length;
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      nextIdx = (idx - 1 + milestones.length) % milestones.length;
+    } else if (e.key === 'Home') {
+      nextIdx = 0;
+    } else if (e.key === 'End') {
+      nextIdx = milestones.length - 1;
+    }
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setSelectedStageIdx(nextIdx);
+      stageButtonRefs.current[nextIdx]?.focus();
+    }
+  };
 
   const completedCount = milestones.filter((m) => m.status === 'completed').length;
   const activeStage = milestones[selectedStageIdx] ?? milestones[0];
@@ -588,16 +607,16 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
   return (
     <section className="space-y-3" aria-label="Project lifecycle timeline">
       <SectionHeader
-        title="Project Lifecycle — Clarity Before Commitment"
+        title="Project Lifecycle"
         subtitle={
           currentSource.isPreviewMode
-            ? 'Interactive six-stage map from raw client request to approved scope baseline.'
+            ? 'Six structured stages from initial client request to protected scope baseline.'
             : `${currentSource.label} · ${currentSource.projectTypeLabel}`
         }
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
             {!currentSource.isPreviewMode && (
-              <span className="text-xs font-medium text-[#64748B] dark:text-slate-400 tabular-nums">
+              <span className="text-xs font-medium text-[#475569] dark:text-slate-300 tabular-nums">
                 {completedCount} of {milestones.length} milestones complete
                 {currentSource.clarityScore !== null && (
                   <>
@@ -613,7 +632,7 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                 aria-label="Select project lifecycle to preview"
                 value={currentSource.sourceKey}
                 onChange={(e) => setSelectedSourceKey(e.target.value)}
-                className="text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-slate-100 px-2.5 py-1.5 focus-visible:outline-2 focus-visible:outline-[#2563EB]"
+                className="max-w-[220px] sm:max-w-[260px] truncate text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#071A33] dark:text-slate-100 px-2.5 py-1.5 min-h-[36px] cursor-pointer"
               >
                 {availableSources.map((src) => (
                   <option key={src.sourceKey} value={src.sourceKey}>
@@ -629,22 +648,34 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
       />
 
       <Card className="space-y-6">
-        {/* Horizontal Desktop Connected Milestone Track */}
+        {/* Connected Milestone Track (Horizontal on Desktop, Vertical Timeline on Mobile) */}
         <div className="relative">
-          {/* Desktop Connecting Rail */}
+          {/* Desktop Connecting Rail — precisely centered on w-10 node circles (1px border + 8px pad + 20px radius = 29px) */}
           <div
             aria-hidden="true"
-            className="hidden lg:block absolute top-5 left-[8.33%] right-[8.33%] h-1 rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F] overflow-hidden"
+            className="hidden lg:block absolute top-[28px] left-[8.33%] right-[8.33%] h-0.5 rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F] overflow-hidden"
           >
             <div
-              className="h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#06B6D4] transition-transform duration-300 origin-left"
+              className={`h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#06B6D4] origin-left ${
+                prefersReduced ? '' : 'transition-transform duration-300'
+              }`}
               style={{
                 transform: `scaleX(${Math.max(0.04, trackFillPercent / 100)})`,
               }}
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 lg:gap-2 relative">
+          {/* Mobile Vertical Connecting Rail (single column < sm, 1px border + 12px pad + 20px radius = 33px) */}
+          <div
+            aria-hidden="true"
+            className="sm:hidden absolute left-[32px] top-7 bottom-7 w-0.5 rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F]"
+          />
+
+          <div
+            role="group"
+            aria-label="Lifecycle stages (use arrow keys to navigate)"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 lg:gap-2 relative"
+          >
             {milestones.map((milestone, idx) => {
               const Icon = milestone.icon;
               const isSelected = idx === selectedStageIdx;
@@ -652,21 +683,29 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
               return (
                 <button
                   key={milestone.id}
+                  ref={(el) => {
+                    stageButtonRefs.current[idx] = el;
+                  }}
                   type="button"
                   onClick={() => setSelectedStageIdx(idx)}
+                  onKeyDown={(e) => handleStageKeyDown(e, idx)}
                   aria-pressed={isSelected}
-                  className={`group text-left lg:text-center flex lg:flex-col items-center gap-3 lg:gap-2.5 p-3 lg:p-2 rounded-xl transition-colors min-h-[44px] cursor-pointer ${
+                  aria-current={isSelected ? 'step' : undefined}
+                  aria-label={`Stage ${milestone.stepNumber}: ${milestone.shortTitle}, ${milestone.statusLabel}`}
+                  className={`group text-left lg:text-center flex lg:flex-col items-center gap-3 lg:gap-2.5 p-3 lg:p-2 rounded-xl border transition-colors min-h-[44px] cursor-pointer ${
                     isSelected
-                      ? 'bg-[#F5F8FD] dark:bg-[#071A33]/90 ring-1 ring-[#2563EB]/35 dark:ring-[#3B82F6]/45'
-                      : 'hover:bg-[#F5F8FD]/70 dark:hover:bg-[#13325C]/40'
+                      ? 'bg-[#EFF6FF]/75 dark:bg-[#13325C]/65 border-[#2563EB]/45 dark:border-[#38BDF8]/55 shadow-2xs'
+                      : 'border-transparent hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]/35 hover:border-[#E2E8F0] dark:hover:border-[#1E3A5F]'
                   }`}
                 >
                   {/* Node Circle */}
                   <span
-                    className={`relative z-10 w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${NODE_RING_CLASS[milestone.status]}`}
+                    className={`relative z-10 w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      prefersReduced ? '' : 'transition-transform duration-150 group-hover:scale-105'
+                    } ${NODE_RING_CLASS[milestone.status]}`}
                   >
                     {milestone.status === 'completed' ? (
-                      <CheckCircle2 className="w-4.5 h-4.5" aria-hidden="true" />
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     ) : milestone.status === 'attention' ? (
                       <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                     ) : (
@@ -676,10 +715,10 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
 
                   {/* Step Title & Quiet Metadata */}
                   <div className="min-w-0 flex-1 lg:flex-initial space-y-0.5">
-                    <div className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+                    <div className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
                       Stage {milestone.stepNumber}
                     </div>
-                    <div className="text-xs font-bold text-[#10243A] dark:text-white leading-snug truncate lg:whitespace-normal">
+                    <div className="text-xs font-bold text-[#071A33] dark:text-white leading-snug truncate lg:whitespace-normal">
                       {milestone.shortTitle}
                     </div>
                     <div
@@ -699,32 +738,32 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
           key={`${currentSource.sourceKey}:${activeStage.id}`}
           initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           className="pt-5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-col lg:flex-row lg:items-center justify-between gap-5"
         >
-          <div className="flex items-start gap-3.5 max-w-2xl">
-            <span className="w-10 h-10 rounded-xl bg-[#2563EB]/10 dark:bg-[#06B6D4]/15 text-[#2563EB] dark:text-[#22D3EE] flex items-center justify-center shrink-0 mt-0.5">
+          <div className="flex items-start gap-3.5 min-w-0 max-w-2xl">
+            <span className="w-10 h-10 rounded-xl bg-[#EFF6FF] dark:bg-[#13325C] text-[#2563EB] dark:text-[#38BDF8] flex items-center justify-center shrink-0 mt-0.5">
               <ActiveStageIcon className="w-5 h-5" aria-hidden="true" />
             </span>
 
             <div className="space-y-1.5 min-w-0">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#64748B] dark:text-slate-400 tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#475569] dark:text-slate-300 tabular-nums">
                 <span className={`font-semibold ${STATUS_TEXT_CLASS[activeStage.status]}`}>
                   {activeStage.statusLabel}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{activeStage.metricSummary}</span>
                 <span aria-hidden="true">·</span>
-                <span className="text-[#10243A] dark:text-slate-200 font-medium">
+                <span className="text-[#071A33] dark:text-slate-100 font-medium">
                   {activeStage.clarityPrinciple}
                 </span>
               </div>
 
-              <h3 className="text-base font-bold text-[#10243A] dark:text-white">
+              <h3 className="text-base font-bold text-[#071A33] dark:text-white">
                 {activeStage.title}
               </h3>
 
-              <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-300 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[#475569] dark:text-slate-300 leading-relaxed">
                 {activeStage.detailDescription}
               </p>
             </div>
@@ -732,15 +771,15 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
 
           {/* Interactive Stepper + Direct Action */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 aria-label="Previous lifecycle stage"
                 disabled={selectedStageIdx === 0}
                 onClick={() => setSelectedStageIdx((i) => Math.max(0, i - 1))}
-                className="p-2 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#64748B] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#071A33] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -749,18 +788,30 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                 onClick={() =>
                   setSelectedStageIdx((i) => Math.min(milestones.length - 1, i + 1))
                 }
-                className="p-2 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#64748B] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#071A33] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             {currentSource.isPreviewMode ? (
               <>
-                <Button variant="primary" size="sm" trailingIcon={ArrowRight} onClick={onStartNewAnalysis}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  trailingIcon={ArrowRight}
+                  onClick={onStartNewAnalysis}
+                  className="min-h-[38px] cursor-pointer"
+                >
                   Create Project Brief
                 </Button>
-                <Button variant="outline" size="sm" leadingIcon={Sparkles} onClick={onLoadSampleAndOpen}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  leadingIcon={Sparkles}
+                  onClick={onLoadSampleAndOpen}
+                  className="min-h-[38px] cursor-pointer"
+                >
                   Try Sample Request
                 </Button>
               </>
@@ -770,10 +821,18 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                 size="sm"
                 trailingIcon={ArrowRight}
                 onClick={handleOpenStageWorkspace}
+                title={
+                  currentSource.savedProjectRef
+                    ? `Open ${currentSource.label}`
+                    : activeStage.actionLabel
+                }
+                className="min-h-[38px] max-w-full cursor-pointer"
               >
-                {currentSource.savedProjectRef
-                  ? `Open ${currentSource.label}`
-                  : activeStage.actionLabel}
+                <span className="inline-block max-w-[200px] sm:max-w-[260px] truncate align-bottom">
+                  {currentSource.savedProjectRef
+                    ? `Open ${currentSource.label}`
+                    : activeStage.actionLabel}
+                </span>
               </Button>
             )}
           </div>

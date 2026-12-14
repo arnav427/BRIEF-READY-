@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { AI_CONFIG } from '../src/config/ai';
 import { ClarityBar } from '../src/components/ClarityBar';
 import { CinematicIntroExperience, INTRO_PAGES } from '../src/components/intro';
+import { CreateProjectBriefHeader } from '../src/components/CreateProjectBriefHeader';
 import { OverviewView } from '../src/components/OverviewView';
 import { getDictionary } from '../src/i18n';
 import {
@@ -24,11 +25,16 @@ import {
   COMMUNICATION_TEMPLATES,
   COMMUNICATION_TONES,
   computePriority,
+  computeWorkspaceTimingStats,
   DECISION_EVENT_LABELS,
   detectScopeDrift,
   evaluateApprovalGate,
   evaluateProjectReadiness,
   filterDecisionTimeline,
+  formatAnalysisDurationLabel,
+  formatBriefAsMarkdown,
+  formatBriefSummaryForWhatsApp,
+  formatQuestionsForWhatsApp,
   generateOfficialReply,
   generateReviewToken,
   hasScopeChangedSinceApproval,
@@ -170,12 +176,16 @@ describe('2. Golden Rule-Based Analysis & Multilingual Examples', () => {
     expect(confirmed.some((r) => /online ordering/i.test(r.description) && r.verification === 'verified')).toBe(true);
     expect(confirmed.some((r) => /photos/i.test(r.description) && r.verification === 'verified')).toBe(true);
 
-    // Unclear: modern, quickly, clean, later
-    const unclearQuotes = unclear.map((r) => normalise(r.quote ?? ''));
-    expect(unclearQuotes).toContain('modern');
-    expect(unclearQuotes).toContain('quickly');
-    expect(unclearQuotes).toContain('clean');
-    expect(unclearQuotes).toContain('later');
+    // Unclear: modern, quickly, clean, later (matched in clause quote & description)
+    for (const vagueTerm of ['modern', 'quickly', 'clean', 'later']) {
+      expect(
+        unclear.some(
+          (r) =>
+            normalise(r.description).includes(vagueTerm) &&
+            normalise(r.quote ?? '').includes(vagueTerm)
+        )
+      ).toBe(true);
+    }
 
     // Every confirmed & unclear quote points to the exact substring in original
     for (const r of [...confirmed, ...unclear]) {
@@ -221,7 +231,11 @@ describe('2. Golden Rule-Based Analysis & Multilingual Examples', () => {
     expect(confirmed.some((r) => /contact form/i.test(r.quote ?? ''))).toBe(true);
     expect(confirmed.some((r) => /by 20 jan/i.test(r.quote ?? ''))).toBe(true);
     expect(confirmed.some((r) => /send the photos/i.test(r.quote ?? ''))).toBe(true);
-    expect(unclear.some((r) => normalise(r.quote ?? '') === 'clean')).toBe(true);
+    expect(
+      unclear.some(
+        (r) => normalise(r.description).includes('clean') && normalise(r.quote ?? '').includes('clean')
+      )
+    ).toBe(true);
   });
 
   it('handles Hindi bakery request with verified quotes and grapheme-safe offsets', () => {
@@ -229,16 +243,25 @@ describe('2. Golden Rule-Based Analysis & Multilingual Examples', () => {
       'मुझे अपनी बेकरी के लिए एक आधुनिक वेबसाइट जल्दी चाहिए। इसमें ऑनलाइन ऑर्डरिंग होनी चाहिए। फ़ोटो मैं बाद में भेजूँगा।';
     const out = runRuleBasedAnalysis(hindiReq, 'website', 'hi');
 
-    const unclearQuotes = out.requirements
-      .filter((r) => r.classification === 'unclear')
-      .map((r) => r.quote);
-    expect(unclearQuotes).toContain('आधुनिक');
-    expect(unclearQuotes).toContain('जल्दी');
-    expect(unclearQuotes).toContain('बाद में');
+    const unclearHindi = out.requirements.filter((r) => r.classification === 'unclear');
+    for (const term of ['आधुनिक', 'जल्दी', 'बाद में']) {
+      expect(
+        unclearHindi.some(
+          (r) =>
+            (r.description.includes(term) || (r.quote ?? '').includes(term)) &&
+            (r.quote ?? '').includes(term) &&
+            r.verification === 'verified'
+        )
+      ).toBe(true);
+    }
 
     expect(
       out.requirements.some(
-        (r) => r.classification === 'confirmed' && r.quote === 'ऑनलाइन ऑर्डरिंग' && r.verification === 'verified'
+        (r) =>
+          r.classification === 'confirmed' &&
+          (r.quote ?? '').includes('ऑनलाइन ऑर्डरिंग') &&
+          r.description.includes('ऑनलाइन ऑर्डरिंग') &&
+          r.verification === 'verified'
       )
     ).toBe(true);
   });
@@ -575,8 +598,12 @@ describe('4. AI Output Validation, Failure Handling, Rate Limiting & XSS Safety'
       'src/components/BrandMark.tsx',
       'src/components/ClientApprovalsView.tsx',
       'src/components/ClientCommunicationPageView.tsx',
+      'src/components/ConversationIntelligenceView.tsx',
+      'src/components/CreateProjectBriefHeader.tsx',
+      'src/components/EvidenceIntelligencePanel.tsx',
       'src/components/HelpDocsModal.tsx',
       'src/components/KeyboardShortcutsModal.tsx',
+      'src/components/MultilingualAnalysisView.tsx',
       'src/components/OriginalRequestPanel.tsx',
       'src/components/OverviewView.tsx',
       'src/components/PrivacySettingsView.tsx',
@@ -588,6 +615,7 @@ describe('4. AI Output Validation, Failure Handling, Rate Limiting & XSS Safety'
       'src/components/SavedBriefsView.tsx',
       'src/components/ScopeDriftView.tsx',
       'src/components/ScopeGapRadarView.tsx',
+      'src/components/ScopeVersionsView.tsx',
       'src/components/TimelinePageView.tsx',
       'src/components/TraceabilityPageView.tsx',
     ];
@@ -846,9 +874,9 @@ describe('9. Global Hotkey Resolver & Power-User Shortcuts', () => {
     expect(resolveHotkeyAction({ ...baseEvent, key: 'Escape', hasBlockingModal: true })).toEqual({ type: 'escape' });
   });
 
-  it('resolves G-chord navigation sequences to all 11 workspace views', () => {
+  it('resolves G-chord navigation sequences to all 14 workspace views', () => {
     expect(resolveHotkeyAction({ ...baseEvent, key: 'g' })).toEqual({ type: 'start_go_chord' });
-    expect(Object.keys(GO_CHORD_ROUTES).length).toBe(11);
+    expect(Object.keys(GO_CHORD_ROUTES).length).toBe(14);
     for (const [chordKey, expectedPage] of Object.entries(GO_CHORD_ROUTES)) {
       expect(
         resolveHotkeyAction({ ...baseEvent, key: chordKey, pendingGoChord: true })
@@ -987,7 +1015,7 @@ describe('11. Official Brand Assets, Favicons & Tagline Integration', () => {
     }
 
     const html = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
-    expect(html).toContain('BriefReady — Clarity Before Commitment.');
+    expect(html).toContain('BriefReady — Make the scope clear before the work begins.');
     expect(html).toContain('/brand/favicon-32x32.png');
     expect(html).toContain('/brand/favicon-16x16.png');
     expect(html).toContain('/brand/apple-touch-icon.png');
@@ -997,7 +1025,7 @@ describe('11. Official Brand Assets, Favicons & Tagline Integration', () => {
 
   it('integrates the official tagline across BrandMark, AppShell, OverviewView, and AuthModal', () => {
     const brandCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/BrandMark.tsx'), 'utf8');
-    expect(brandCode).toContain("BRAND_TAGLINE = 'Clarity Before Commitment.'");
+    expect(brandCode).toContain("BRAND_TAGLINE = 'Make the scope clear before the work begins.'");
     expect(brandCode).toContain('/brand/briefready-icon.png');
 
     const shellCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AppShell.tsx'), 'utf8');
@@ -1005,7 +1033,7 @@ describe('11. Official Brand Assets, Favicons & Tagline Integration', () => {
     expect(shellCode).toContain('BrandLockup');
 
     const overviewCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/OverviewView.tsx'), 'utf8');
-    expect(overviewCode).toContain('BRAND_TAGLINE');
+    expect(overviewCode).toContain('Make every project start with clarity.');
 
     const authCode = fs.readFileSync(path.resolve(process.cwd(), 'src/components/AuthModal.tsx'), 'utf8');
     expect(authCode).toContain('BRAND_TAGLINE');
@@ -1197,9 +1225,9 @@ describe('15. Smart Scope Gap Radar & Unified 13-Event Decision Timeline', () =>
     expect(enriched.some((d) => d.priority === 'blocker')).toBe(true);
   });
 
-  it('builds a deduplicated unified decision timeline supporting all 13 event types and category filters', () => {
+  it('builds a deduplicated unified decision timeline supporting all 20 event types and category filters', () => {
     const allEventTypes = Object.keys(DECISION_EVENT_LABELS) as DecisionEventType[];
-    expect(allEventTypes.length).toBe(13);
+    expect(allEventTypes.length).toBe(20);
 
     const analysis = runLocalAnalysisPipeline({
       originalText: 'Build a 5-page website with contact form by 2026-12-20.',
@@ -1224,11 +1252,23 @@ describe('15. Smart Scope Gap Radar & Unified 13-Event Decision Timeline', () =>
     });
 
     // Deduplicated across analysis.decisionEvents and historyEvents
-    expect(unified.length).toBeGreaterThanOrEqual(13);
+    expect(unified.length).toBeGreaterThanOrEqual(20);
     const approvalsOnly = filterDecisionTimeline(unified, 'approvals');
     expect(approvalsOnly.some((e) => e.eventType === 'client_approval_requested')).toBe(true);
     expect(approvalsOnly.some((e) => e.eventType === 'client_approval_received')).toBe(true);
-    expect(approvalsOnly.every((e) => e.eventType.startsWith('client_approval'))).toBe(true);
+    expect(approvalsOnly.some((e) => e.eventType === 'change_request_approved')).toBe(true);
+    expect(approvalsOnly.some((e) => e.eventType === 'scope_version_created')).toBe(true);
+    expect(
+      approvalsOnly.every((e) =>
+        [
+          'client_approval_requested',
+          'client_approval_received',
+          'change_request_approved',
+          'change_request_rejected',
+          'scope_version_created',
+        ].includes(e.eventType)
+      )
+    ).toBe(true);
   });
 });
 
@@ -1726,8 +1766,8 @@ describe('18. Express Server Security, Schema Alignment & Rate Limiting', () => 
         expect(thirdCall.status).toBe(429);
         expect(Number(thirdCall.headers.get('retry-after'))).toBeGreaterThanOrEqual(1);
 
-        // 6. Oversized payload >64kb returns clean 413 JSON (not HTML stack trace)
-        const hugeRes = await fetch(`${baseUrl}/api/ai-assist`, {
+        // 6. Oversized text inside 160kb limit hits 400 INPUT_TOO_LONG; >160kb returns clean 413 JSON
+        const overMaxCharsRes = await fetch(`${baseUrl}/api/ai-assist`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1735,6 +1775,23 @@ describe('18. Express Server Security, Schema Alignment & Rate Limiting', () => 
           },
           body: JSON.stringify({
             text: 'A'.repeat(80_000),
+            projectType: 'website',
+            sourceLanguage: 'en',
+            outputLanguage: 'en',
+            consentConfirmed: true,
+          }),
+        });
+        expect(overMaxCharsRes.status).toBe(400);
+        expect(((await overMaxCharsRes.json()) as { code: string }).code).toBe('INPUT_TOO_LONG');
+
+        const hugeRes = await fetch(`${baseUrl}/api/ai-assist`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer good-token',
+          },
+          body: JSON.stringify({
+            text: 'A'.repeat(175_000),
             projectType: 'website',
             sourceLanguage: 'en',
             outputLanguage: 'en',
@@ -2208,40 +2265,44 @@ describe('22. Sidebar Navigation Structure & Firebase Email/Password Sign-Up', (
       path.resolve(process.cwd(), 'src/components/AppShell.tsx'),
       'utf8'
     );
+    const navConfigSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/config/navigation.ts'),
+      'utf8'
+    );
     const enJson = JSON.parse(
       fs.readFileSync(path.resolve(process.cwd(), 'src/i18n/en.json'), 'utf8')
     ) as { nav: { projects: string; privacy: string } };
 
     expect(enJson.nav.projects).toBe('Projects');
     expect(enJson.nav.privacy).toBe('Settings & Privacy');
-
-    for (const expectedHeading of [
-      "heading: 'GENERAL'",
-      "heading: 'PROJECT CLARITY'",
-      "heading: 'COLLABORATION'",
-      "heading: 'PREFERENCES'",
-    ]) {
-      expect(appShellSrc).toContain(expectedHeading);
-    }
+    expect(appShellSrc).toContain('PRIMARY_NAV_ITEMS');
 
     const expectedSequence = [
-      "id: 'overview', label: 'Home'",
-      "id: 'analyse', label: 'Create Project Brief'",
-      "id: 'projects'",
-      "id: 'briefs', label: 'My Briefs'",
-      "id: 'radar',\n            label: 'Readiness Check'",
-      "id: 'scope_drift',\n            label: 'Scope Changes'",
-      "id: 'traceability', label: 'Evidence & Sources'",
-      "id: 'communication', label: 'Client Messages'",
-      "id: 'approvals',\n            label: 'Client Sign-off'",
-      "id: 'timeline', label: 'Project History'",
-      "id: 'privacy', label: dict.nav.privacy",
+      "id: 'overview', targetPage: 'overview'",
+      "id: 'analyse', targetPage: 'analyse'",
+      "id: 'projects', targetPage: 'projects'",
+      "id: 'scope', targetPage: 'scope_drift'",
+      "id: 'client', targetPage: 'communication'",
+      "id: 'privacy', targetPage: 'privacy'",
     ];
     let cursor = -1;
     for (const token of expectedSequence) {
-      const idx = appShellSrc.indexOf(token);
+      const idx = navConfigSrc.indexOf(token);
       expect(idx).toBeGreaterThan(cursor);
       cursor = idx;
+    }
+
+    for (const preservedRoute of [
+      'briefs:',
+      'radar:',
+      'scope_versions:',
+      'traceability:',
+      'approvals:',
+      'timeline:',
+      'conversation:',
+      'multilingual:',
+    ]) {
+      expect(navConfigSrc).toContain(preservedRoute);
     }
   });
 
@@ -2294,12 +2355,14 @@ describe('Rule engine accuracy', () => {
 
     const budget = res.requirements.find((r) => r.category === 'budget');
     expect(budget?.classification).toBe('unclear');
-    expect(budget?.quote).toBe('around $2000');
+    expect(budget?.quote).toContain('around $2000');
+    expect(budget?.description).toContain('around $2000');
     expect(budget?.reason).toContain('approximate, exact value not confirmed');
 
     const deadline = res.requirements.find((r) => r.category === 'deadline');
     expect(deadline?.classification).toBe('unclear');
-    expect(deadline?.quote).toBe('before Diwali');
+    expect(deadline?.quote).toContain('before Diwali');
+    expect(deadline?.description).toContain('before Diwali');
     expect(deadline?.reason).toContain('event-relative or relative date, no calendar date given');
   });
 
@@ -2312,24 +2375,29 @@ describe('Rule engine accuracy', () => {
     const deliverable = res.requirements.find(
       (r) => r.category === 'deliverable' && r.classification === 'confirmed'
     );
-    expect(deliverable?.quote).toBe('redesign our landing page');
+    expect(deliverable?.quote).toContain('redesign our landing page');
+    expect(deliverable?.description).toContain('landing page');
 
-    const asap = res.requirements.find((r) => r.quote === 'ASAP');
+    const asap = res.requirements.find((r) => r.description.includes('ASAP'));
     expect(asap?.classification).toBe('unclear');
+    expect(asap?.quote).toContain('ASAP');
 
     const budget = res.requirements.find((r) => r.category === 'budget');
     expect(budget?.classification).toBe('unclear');
-    expect(budget?.quote).toBe('Budget is flexible');
+    expect(budget?.quote).toContain('Budget is flexible');
+    expect(budget?.description).toContain('Budget is flexible');
 
     const hedgedPages = res.requirements.find(
       (r) => r.category === 'deliverable' && r.classification === 'unclear'
     );
-    expect(hedgedPages?.quote).toBe('about 5 pages');
+    expect(hedgedPages?.quote).toContain('about 5 pages');
+    expect(hedgedPages?.description).toContain('about 5 pages');
     expect(hedgedPages?.reason).toContain('approximate, exact value not confirmed');
 
     const feature = res.requirements.find((r) => r.category === 'feature');
-    expect(feature?.classification).toBe('confirmed');
-    expect(feature?.quote).toBe('contact form');
+    // Under conservative clause-level rules, "thinking about 5 pages and a contact form" marks contact form Unclear
+    expect(feature?.classification).toBe('unclear');
+    expect(feature?.quote).toContain('contact form');
   });
 
   it('(c) captures video specs cleanly, treats maybe/hedged counts and vague "fast" as Unclear, and extracts exact platform/ratio', () => {
@@ -2337,30 +2405,43 @@ describe('Rule engine accuracy', () => {
     const res = runRuleBasedAnalysis(text, 'video_content', 'en');
     assertEveryQuoteVerifiedAndExact(text, res.requirements);
 
-    const fast = res.requirements.find((r) => r.quote === 'fast');
+    const fast = res.requirements.find((r) => r.description.includes('"fast"'));
     expect(fast?.classification).toBe('unclear');
+    expect(fast?.quote).toContain('fast');
 
-    const duration = res.requirements.find((r) => r.quote === '60-second');
+    const duration = res.requirements.find((r) => r.description.includes('60-second'));
     expect(duration?.classification).toBe('confirmed');
+    expect(duration?.quote).toContain('60-second');
 
-    const ratio = res.requirements.find((r) => r.quote === '9:16');
+    const ratio = res.requirements.find((r) => r.description.includes('9:16'));
     expect(ratio?.classification).toBe('confirmed');
+    expect(ratio?.quote).toContain('9:16');
 
-    const platform = res.requirements.find((r) => r.category === 'platform' && r.quote === 'Instagram');
+    const platform = res.requirements.find(
+      (r) => r.category === 'platform' && r.description.includes('Instagram')
+    );
     expect(platform?.classification).toBe('confirmed');
+    expect(platform?.quote).toContain('Instagram');
 
-    const qty = res.requirements.find((r) => r.quote === 'maybe 3 variations');
+    const qty = res.requirements.find((r) => r.description.includes('maybe 3 variations'));
     expect(qty?.classification).toBe('unclear');
+    expect(qty?.quote).toContain('maybe 3 variations');
     expect(qty?.reason).toContain('approximate, exact value not confirmed');
 
     const hedgedMedia = 'Need a video, about 60 seconds for Instagram.';
     const hedgedRes = runRuleBasedAnalysis(hedgedMedia, 'video_content', 'en');
     assertEveryQuoteVerifiedAndExact(hedgedMedia, hedgedRes.requirements);
-    const hedgedDuration = hedgedRes.requirements.find((r) => r.quote === 'about 60 seconds');
+    const hedgedDuration = hedgedRes.requirements.find((r) =>
+      r.description.includes('about 60 seconds')
+    );
     expect(hedgedDuration?.classification).toBe('unclear');
+    expect(hedgedDuration?.quote).toContain('about 60 seconds');
     expect(hedgedDuration?.reason).toContain('approximate, exact value not confirmed');
-    const inst = hedgedRes.requirements.find((r) => r.quote === 'Instagram' && r.category === 'platform');
+    const inst = hedgedRes.requirements.find(
+      (r) => r.category === 'platform' && r.description.includes('Instagram')
+    );
     expect(inst?.classification).toBe('confirmed');
+    expect(inst?.quote).toContain('Instagram');
   });
 
   it('(d) flags two conflicting calendar dates with 1 contradiction linking both', () => {
@@ -2383,17 +2464,19 @@ describe('Rule engine accuracy', () => {
     const res = runRuleBasedAnalysis(text, 'website', 'en');
     assertEveryQuoteVerifiedAndExact(text, res.requirements);
 
-    const latency = res.requirements.find((r) => r.quote === 'loads under 2 seconds');
+    const latency = res.requirements.find((r) => r.description.includes('loads under 2 seconds'));
     expect(latency?.category).toBe('non_functional');
     expect(latency?.classification).toBe('confirmed');
+    expect(latency?.quote).toContain('loads under 2 seconds');
 
-    const capacity = res.requirements.find((r) => r.quote === 'supports 1000 users');
+    const capacity = res.requirements.find((r) => r.description.includes('supports 1000 users'));
     expect(capacity?.category).toBe('non_functional');
     expect(capacity?.classification).toBe('confirmed');
+    expect(capacity?.quote).toContain('supports 1000 users');
 
     const budget = res.requirements.find((r) => r.category === 'budget');
     expect(budget?.classification).toBe('confirmed');
-    expect(budget?.quote).toBe('$5000');
+    expect(budget?.quote).toContain('$5000');
 
     expect(res.requirements.some((r) => r.classification === 'unclear')).toBe(false);
   });
@@ -2406,14 +2489,15 @@ describe('Rule engine accuracy', () => {
     const site = res.requirements.find((r) => r.category === 'deliverable' && r.classification === 'confirmed');
     expect(site).toBeTruthy();
 
-    const clean = res.requirements.find((r) => r.quote?.toLowerCase() === 'clean');
-    const modern = res.requirements.find((r) => r.quote?.toLowerCase() === 'modern');
+    const clean = res.requirements.find((r) => r.description.toLowerCase().includes('"clean"'));
+    const modern = res.requirements.find((r) => r.description.toLowerCase().includes('"modern"'));
     expect(clean?.classification).toBe('unclear');
     expect(modern?.classification).toBe('unclear');
 
     const friday = res.requirements.find((r) => r.category === 'deadline');
     expect(friday?.classification).toBe('unclear');
-    expect(friday?.quote).toBe('by Friday');
+    expect(friday?.quote).toContain('by Friday');
+    expect(friday?.description).toContain('by Friday');
     expect(friday?.reason).toContain('event-relative or relative date, no calendar date given');
   });
 
@@ -2424,8 +2508,15 @@ describe('Rule engine accuracy', () => {
 
     const simpleWithScreens = 'Build a simple app with 3 screens.';
     const simpleRes = runRuleBasedAnalysis(simpleWithScreens, 'mobile_app', 'en');
-    expect(simpleRes.requirements.some((r) => r.quote?.toLowerCase() === 'simple')).toBe(false);
-    expect(simpleRes.requirements.some((r) => r.quote === '3 screens' && r.classification === 'confirmed')).toBe(true);
+    expect(simpleRes.requirements.some((r) => r.description.toLowerCase().includes('"simple"'))).toBe(false);
+    expect(
+      simpleRes.requirements.some(
+        (r) =>
+          (r.quote ?? '').includes('3 screens') &&
+          r.description.includes('3 screens') &&
+          r.classification === 'confirmed'
+      )
+    ).toBe(true);
 
     const flexPlusFixed = 'Budget is flexible, cap at $2000.';
     const flexConflictRes = runRuleBasedAnalysis(flexPlusFixed, 'website', 'en');
@@ -2719,7 +2810,7 @@ describe('25. Page-by-Page Cinematic Launch Screen & Explore BriefReady Entry', 
       })
     );
     expect(overviewHtml).toContain('data-testid="explore-briefready-tab"');
-    expect(overviewHtml).toContain('Explore BriefReady');
+    expect(overviewHtml).toContain('Make every project start with clarity.');
 
     // App.tsx routes last-page close (onExploreWorkspace) -> setShowIntro(false) + setActiveView('overview')
     const appSource = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
@@ -2727,6 +2818,548 @@ describe('25. Page-by-Page Cinematic Launch Screen & Explore BriefReady Entry', 
     expect(appSource).toContain("setActiveView('overview')");
   });
 });
+
+describe('Amount formats', () => {
+  const cases: Array<{
+    input: string;
+    expectedClassification: 'confirmed' | 'unclear';
+    expectedCategory: string;
+    quoteContains?: string;
+    exactQuote?: string;
+    descriptionContains?: string;
+  }> = [
+    { input: 'Budget is 30k.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '30k' },
+    { input: 'budget 3k', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '3k' },
+    { input: 'Budget is 1.5k for the logo.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '1.5k' },
+    { input: 'Our budget is 50K.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '50K' },
+    { input: 'Enterprise budget limit is 2m.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '2m' },
+    { input: 'I have around 50k INR', expectedClassification: 'unclear', expectedCategory: 'budget', quoteContains: 'around 50k INR' },
+    { input: 'About $2,000 for this website.', expectedClassification: 'unclear', expectedCategory: 'budget', quoteContains: '$2,000' },
+    { input: 'Roughly 1 lakh total.', expectedClassification: 'unclear', expectedCategory: 'budget', quoteContains: '1 lakh' },
+    { input: 'Maybe 30k for phase one.', expectedClassification: 'unclear', expectedCategory: 'budget', quoteContains: '30k' },
+    { input: 'Budget up to 30k for the landing page.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'up to 30k', descriptionContains: 'maximum, exact budget not fixed' },
+    { input: 'Budget: Rs. 5000', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'Rs. 5000' },
+    { input: 'Budget: Rs 5000', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'Rs 5000' },
+    { input: 'Cost is INR 5000', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'INR 5000' },
+    { input: 'Price is 5000 INR', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '5000 INR' },
+    { input: 'We can pay USD 800', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'USD 800' },
+    { input: 'Spend 800 dollars on the promo.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '800 dollars' },
+    { input: 'EUR 300 for translation.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'EUR 300' },
+    { input: 'Fee is 20,000 rupees.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '20,000 rupees' },
+    { input: 'Our budget is five thousand dollars', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'five thousand dollars' },
+    { input: 'Total budget two lakh rupees.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'two lakh rupees' },
+    { input: 'Budget is $2,500 max', expectedClassification: 'confirmed', expectedCategory: 'budget', exactQuote: 'Budget is $2,500 max' },
+    { input: 'Our budget is 1.5 crore', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '1.5 crore' },
+    { input: 'budget 30k hai', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: 'budget 30k hai' },
+    { input: 'Budget is flexible', expectedClassification: 'unclear', expectedCategory: 'budget', quoteContains: 'Budget is flexible' },
+    { input: 'My budget is ₹20,000 for this.', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '₹20,000' },
+    { input: 'Need a site under 10 lakh rupees', expectedClassification: 'confirmed', expectedCategory: 'budget', quoteContains: '10 lakh rupees' },
+  ];
+
+  it('detects all currency, shorthand, Indian scale, number-word, hedge, and upper-limit formats with exact verbatim quotes', () => {
+    for (const c of cases) {
+      const res = runRuleBasedAnalysis(c.input, 'website', 'en');
+      const match = res.requirements.find(
+        (r) =>
+          r.category === c.expectedCategory &&
+          r.classification === c.expectedClassification &&
+          (c.quoteContains ? (r.quote ?? '').toLowerCase().includes(c.quoteContains.toLowerCase()) : true) &&
+          (c.exactQuote ? r.quote === c.exactQuote : true)
+      );
+      expect(match, `Failed on input: "${c.input}"`).toBeDefined();
+      expect(match!.verification).toBe('verified');
+      expect(c.input.slice(match!.start as number, match!.end as number)).toBe(match!.quote);
+      if (c.descriptionContains) {
+        expect(match!.description.toLowerCase()).toContain(c.descriptionContains.toLowerCase());
+      }
+    }
+  });
+
+  it('property check: across 300 generated sentences mixing amount formats, no quote starts or ends mid-word', () => {
+    const prefixes = [
+      'We need a website and our budget is',
+      'Client budget:',
+      'Looking to build an app, can pay',
+      'Please quote for a redesign, budget around',
+      'Can spend up to',
+      'Target cost is',
+    ];
+    const amounts = [
+      '30k',
+      '3k',
+      '1.5k',
+      '50K',
+      '2m',
+      '$2,500',
+      '₹20,000',
+      'Rs. 5000',
+      'INR 5000',
+      '5000 INR',
+      'USD 800',
+      '800 dollars',
+      'EUR 300',
+      '20,000 rupees',
+      '1 lakh',
+      '1.5 lakh',
+      '2 crore',
+      'five thousand dollars',
+      'two lakh rupees',
+      '$2,500 max',
+    ];
+    const suffixes = [
+      'for the full project.',
+      'max before launch.',
+      'for phase 1 including mobile support.',
+    ];
+
+    const isWordChar = (ch: string) => /[\p{L}\p{N}_]/u.test(ch);
+
+    let count = 0;
+    for (const p of prefixes) {
+      for (const a of amounts) {
+        for (const s of suffixes) {
+          if (count >= 300) break;
+          count++;
+          const text = `${p} ${a} ${s}`;
+          const res = runRuleBasedAnalysis(text, 'website', 'en');
+          for (const r of res.requirements) {
+            if (r.start === null || r.end === null || !r.quote) continue;
+            expect(text.slice(r.start, r.end)).toBe(r.quote);
+            if (r.start > 0 && isWordChar(text[r.start])) {
+              expect(isWordChar(text[r.start - 1])).toBe(false);
+            }
+            if (r.end < text.length && isWordChar(text[r.end - 1])) {
+              expect(isWordChar(text[r.end])).toBe(false);
+            }
+          }
+        }
+        if (count >= 300) break;
+      }
+      if (count >= 300) break;
+    }
+    expect(count).toBe(300);
+  });
+});
+
+describe('India-ready festival deadlines, upcoming guard, and Hindi/Hinglish basics', () => {
+  it('flags festival and season deadlines as unclear without false-flagging "Our upcoming campaign"', () => {
+    const festivals = [
+      'before Diwali',
+      'by Deepavali',
+      'before Dussehra',
+      'around Navratri',
+      'during Durga Puja',
+      'before Ganesh Chaturthi',
+      'after Holi',
+      'by Raksha Bandhan',
+      'before Eid',
+      'during Ramzan',
+      'before Pongal',
+      'by Onam',
+      'before Baisakhi',
+      'before Lohri',
+      'before Christmas',
+      'by New Year',
+      'before Independence Day',
+      'by Republic Day',
+      'before the festival season',
+      'during wedding season',
+      'by financial year end',
+      'by March end',
+      'before the launch',
+      'after the holidays',
+      'this summer',
+      'next quarter',
+    ];
+
+    for (const f of festivals) {
+      const text = `Need our website ready ${f}.`;
+      const res = runRuleBasedAnalysis(text, 'website', 'en');
+      const dl = res.requirements.find(
+        (r) =>
+          r.category === 'deadline' &&
+          r.classification === 'unclear' &&
+          (r.quote ?? '').toLowerCase().includes(f.replace(/^(?:before|by|after|around|during)\s+/i, '').toLowerCase())
+      );
+      expect(dl, `Expected unclear deadline for "${f}"`).toBeDefined();
+      expect(text.slice(dl!.start as number, dl!.end as number)).toBe(dl!.quote);
+    }
+
+    const upcomingCampaign = runRuleBasedAnalysis('Need banners for our upcoming campaign.', 'digital_marketing', 'en');
+    expect(upcomingCampaign.requirements.some((r) => r.category === 'deadline')).toBe(false);
+
+    const openSuggestions = runRuleBasedAnalysis(
+      'Launch before the festival season, and we are open to suggestions on design.',
+      'website',
+      'en'
+    );
+    expect(
+      openSuggestions.requirements.some(
+        (r) => r.category === 'deadline' && r.classification === 'unclear' && /festival season/i.test(r.quote ?? '')
+      )
+    ).toBe(true);
+    expect(
+      openSuggestions.requirements.some(
+        (r) => r.classification === 'unclear' && /open to suggestions/i.test(r.quote ?? '')
+      )
+    ).toBe(true);
+  });
+
+  it('supports basic Hindi and Hinglish budget, relative deadline, and deliverable cues', () => {
+    const hiText = 'मुझे वेबसाइट चाहिए, बजट 30k है, डिलीवरी अगले हफ्ते या कल तक और काम जल्दी करना है।';
+    const hiRes = runRuleBasedAnalysis(hiText, 'website', 'hi');
+    expect(hiRes.requirements.some((r) => r.category === 'deliverable' && r.classification === 'confirmed')).toBe(true);
+    expect(hiRes.requirements.some((r) => r.category === 'budget' && r.classification === 'confirmed')).toBe(true);
+    expect(hiRes.requirements.some((r) => r.category === 'deadline' && r.classification === 'unclear')).toBe(true);
+  });
+});
+
+describe('Silent assumptions avoided, Evidence Appendix, and WhatsApp exports', () => {
+  it('computes assumptionsAvoided on ClarityScoreResult and renders it on ClarityBar', () => {
+    const analysis = runLocalAnalysisPipeline({
+      originalText: 'We need a 5-page website for our bakery. Budget is $2,500.',
+      projectType: 'website',
+      sourceLanguage: 'en',
+      outputLanguage: 'en',
+    });
+
+    const expectedUnsettled = analysis.clarity.applicableCount - analysis.clarity.settledCount;
+    expect(analysis.clarity.assumptionsAvoided).toBe(expectedUnsettled);
+    expect(expectedUnsettled).toBeGreaterThan(0);
+
+    const html = renderToStaticMarkup(
+      React.createElement(ClarityBar, {
+        dict: getDictionary('en'),
+        clarity: analysis.clarity,
+        history: analysis.clarityHistory,
+        onToggleNa: () => {},
+      })
+    );
+    expect(html).toContain('the client has not settled, which you would otherwise have guessed');
+  });
+
+  it('includes footnote references, software quote disclosure, offsets, statuses, and Not stated by the client in Markdown & PDF briefs', () => {
+    const analysis = runLocalAnalysisPipeline({
+      originalText: 'We need a 5-page website. Budget is $2,500. Design should be modern.',
+      projectType: 'website',
+      sourceLanguage: 'en',
+      outputLanguage: 'en',
+    });
+    const brief = buildStructuredBrief({
+      projectType: analysis.projectType,
+      requirements: analysis.requirements,
+      questions: analysis.questions,
+    });
+
+    const md = formatBriefAsMarkdown({
+      title: 'Bakery Site',
+      projectType: analysis.projectType,
+      brief,
+      clarity: analysis.clarity,
+      requirements: analysis.requirements,
+    });
+
+    expect(md).toContain('Quotes were checked by software against the original message.');
+    expect(md).toContain('## Evidence Appendix');
+    expect(md).toContain('[1]');
+    expect(md).toContain('Status: Verified');
+    expect(md).toContain('### Not stated by the client');
+    expect(md).toContain('[Missing]');
+
+    const pdf = buildBriefPdfDocument({ title: 'Bakery Site', analysis });
+    expect(pdf.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('formats polite WhatsApp questions and brief summaries with *bold*, numbered lines, no ## or |, and chunks >3500 chars', () => {
+    const analysis = runLocalAnalysisPipeline({
+      originalText: 'Need a mobile app soon.',
+      projectType: 'mobile_app',
+      sourceLanguage: 'en',
+      outputLanguage: 'en',
+    });
+    const brief = buildStructuredBrief({
+      projectType: analysis.projectType,
+      requirements: analysis.requirements,
+      questions: analysis.questions,
+    });
+
+    const waQ = formatQuestionsForWhatsApp({
+      questions: analysis.questions,
+      projectTitle: 'Mobile App',
+      outputLanguage: 'en',
+    });
+    expect(waQ.parts.length).toBeGreaterThanOrEqual(1);
+    expect(waQ.parts[0]).toContain('*');
+    expect(waQ.parts[0]).toContain('1.');
+    expect(waQ.parts[0]).not.toMatch(/^#{1,6}\s/m);
+    expect(waQ.parts[0]).not.toContain('|');
+
+    const waHi = formatQuestionsForWhatsApp({
+      questions: analysis.questions,
+      projectTitle: 'Mobile App',
+      outputLanguage: 'hi',
+    });
+    expect(waHi.parts[0]).toContain('नमस्ते');
+
+    const waBrief = formatBriefSummaryForWhatsApp({
+      title: 'Mobile App',
+      projectType: analysis.projectType,
+      brief,
+      clarity: analysis.clarity,
+      outputLanguage: 'en',
+    });
+    expect(waBrief.parts[0]).toContain('*Project Scope Summary: Mobile App*');
+    expect(waBrief.parts[0]).not.toMatch(/^#{1,6}\s/m);
+    expect(waBrief.parts[0]).not.toContain('|');
+
+    // Chunking check for > 3,500 characters
+    const manyQuestions = Array.from({ length: 45 }, (_, i) => ({
+      id: `q_${i}`,
+      text: `Could you please confirm detailed scope requirement number ${i + 1} including user roles, acceptance criteria, and third-party API credentials before sprint kickoff?`,
+      priority: 'important' as const,
+      relatedRequirementId: null,
+      reason: 'Needed before quoting',
+      expectedAnswer: 'free_text' as const,
+      status: 'open' as const,
+      source: 'rules' as const,
+    }));
+    const chunked = formatQuestionsForWhatsApp({
+      questions: manyQuestions,
+      projectTitle: 'Enterprise Portal',
+      outputLanguage: 'en',
+    });
+    expect(chunked.parts.length).toBeGreaterThan(1);
+    for (let i = 0; i < chunked.parts.length; i++) {
+      expect(chunked.parts[i].length).toBeLessThanOrEqual(3500);
+      expect(chunked.parts[i]).toContain(`(${i + 1}/${chunked.parts.length})`);
+    }
+  });
+});
+
+describe('B8.1: Timing metrics & manual baseline comparison', () => {
+  it('formats analysis duration to one decimal place and renders header + OverviewView timing stats honestly', () => {
+    expect(formatAnalysisDurationLabel(null)).toBeNull();
+    expect(formatAnalysisDurationLabel(120)).toBe('Analysed in 0.1 seconds');
+    expect(formatAnalysisDurationLabel(1250)).toBe('Analysed in 1.3 seconds');
+
+    const emptyStats = computeWorkspaceTimingStats([], null);
+    expect(emptyStats.hasData).toBe(false);
+    expect(emptyStats.avgAnalysisDurationMs).toBeNull();
+    expect(emptyStats.avgManualEstimateMinutes).toBeNull();
+
+    const headerHtml = renderToStaticMarkup(
+      React.createElement(CreateProjectBriefHeader, {
+        tagline: 'Clarity Before Commitment.',
+        isSavedProject: false,
+        hasAnalysis: true,
+        analysisDurationMs: 142.3,
+        manualEstimateMinutes: 45,
+        onManualEstimateChange: () => {},
+      })
+    );
+    expect(headerHtml).toContain('Analysed in 0.1 seconds');
+    expect(headerHtml).toContain('How long would this have taken you by hand? (minutes)');
+
+    const overviewEmptyHtml = renderToStaticMarkup(
+      React.createElement(OverviewView, {
+        isSignedIn: false,
+        displayName: 'Guest',
+        profile: null,
+        projects: [],
+        activeAnalysis: null,
+        activeProjectTitle: '',
+        onNavigate: () => {},
+        onStartNewAnalysis: () => {},
+        onLoadSampleAndOpen: () => {},
+        onReopenProject: () => {},
+        onOpenAuth: () => {},
+      })
+    );
+    expect(overviewEmptyHtml).toContain('No data yet');
+
+    const analysis = runLocalAnalysisPipeline({
+      originalText: 'Build a 5 page bakery website for $2000 by 2026-12-01.',
+      projectType: 'website',
+      sourceLanguage: 'en',
+      outputLanguage: 'en',
+    });
+    const overviewWithDataHtml = renderToStaticMarkup(
+      React.createElement(OverviewView, {
+        isSignedIn: false,
+        displayName: 'Guest',
+        profile: null,
+        projects: [],
+        activeAnalysis: {
+          ...analysis,
+          analysisDurationMs: 200,
+          manualEstimateMinutes: 30,
+        },
+        activeProjectTitle: 'Bakery',
+        onNavigate: () => {},
+        onStartNewAnalysis: () => {},
+        onLoadSampleAndOpen: () => {},
+        onReopenProject: () => {},
+        onOpenAuth: () => {},
+      })
+    );
+    expect(overviewWithDataHtml).toContain('Avg analysis: 0.2s (1 run)');
+    expect(overviewWithDataHtml).toContain('Your manual estimate avg: 30 min (1 logged)');
+  });
+});
+
+describe('Sentence-level analysis', () => {
+  it('marks explicitly negated features as polarity=exclude and populates brief section 13 without putting them in confirmed scope', () => {
+    const input = 'Build a 5-page clinic website with contact form. Do not add a blog or live chat.';
+    const out = runRuleBasedAnalysis(input, 'website', 'en');
+
+    const blogExcluded = out.requirements.find(
+      (r) => r.polarity === 'exclude' && /blog/i.test(r.description + (r.quote ?? ''))
+    );
+    expect(blogExcluded).toBeDefined();
+    expect(blogExcluded?.classification).toBe('confirmed');
+    expect(blogExcluded?.verification).toBe('verified');
+
+    const blogConfirmedInclude = out.requirements.find(
+      (r) =>
+        r.polarity !== 'exclude' &&
+        r.classification === 'confirmed' &&
+        /blog/i.test(r.description)
+    );
+    expect(blogConfirmedInclude).toBeUndefined();
+
+    const brief = buildStructuredBrief({
+      projectType: 'website',
+      requirements: out.requirements,
+      questions: out.questions,
+    });
+    expect(brief.explicitlyNotRequired.length).toBeGreaterThanOrEqual(1);
+    expect(brief.functional.some((f) => /blog/i.test(f.text))).toBe(false);
+
+    const md = formatBriefAsMarkdown({
+      title: 'Clinic',
+      projectType: 'website',
+      brief,
+      clarity: calculateClarityScore({
+        projectType: 'website',
+        requirements: out.requirements,
+        questions: out.questions,
+      }),
+    });
+    expect(md).toContain('13. Explicitly not required');
+
+    const doc = buildBriefPdfDocument({
+      title: 'Clinic',
+      analysis: runLocalAnalysisPipeline({
+        originalText: input,
+        projectType: 'website',
+        sourceLanguage: 'en',
+        outputLanguage: 'en',
+      }),
+    });
+    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('preserves full-clause quotes with exact focusStart/focusEnd inside verified UTF-16 spans', () => {
+    const input = 'For phase one, build a 4-page bakery website with online ordering by 2026-11-25.';
+    const out = runRuleBasedAnalysis(input, 'website', 'en');
+    const verified = out.requirements.filter((r) => r.verification === 'verified');
+    expect(verified.length).toBeGreaterThanOrEqual(2);
+
+    for (const r of verified) {
+      expect(r.start).not.toBeNull();
+      expect(r.end).not.toBeNull();
+      expect(input.slice(r.start!, r.end!)).toBe(r.quote);
+      if (r.focusStart != null && r.focusEnd != null) {
+        expect(r.focusStart).toBeGreaterThanOrEqual(r.start!);
+        expect(r.focusEnd).toBeLessThanOrEqual(r.end!);
+        expect(r.focusEnd).toBeGreaterThan(r.focusStart);
+      }
+    }
+  });
+
+  it('handles Hinglish post-positional negation and Hindi Devanagari negation without leaking across clauses', () => {
+    const hinglish = runRuleBasedAnalysis(
+      'Humein ek Shopify website chahiye, login nahi chahiye.',
+      'website',
+      'hinglish'
+    );
+    const loginEx = hinglish.requirements.find(
+      (r) => r.polarity === 'exclude' && /login/i.test(r.description + (r.quote ?? ''))
+    );
+    const shopifyInc = hinglish.requirements.find(
+      (r) => r.polarity !== 'exclude' && r.classification === 'confirmed' && /shopify/i.test(r.description + (r.quote ?? ''))
+    );
+    expect(loginEx).toBeDefined();
+    expect(shopifyInc).toBeDefined();
+
+    const hindi = runRuleBasedAnalysis(
+      'हमें एक वेबसाइट चाहिए, लेकिन ब्लॉग नहीं चाहिए।',
+      'website',
+      'hi'
+    );
+    const hiBlogEx = hindi.requirements.find(
+      (r) => r.polarity === 'exclude' && /ब्लॉग|blog/i.test(r.description + (r.quote ?? ''))
+    );
+    expect(hiBlogEx).toBeDefined();
+  });
+
+  it('never confirms double negation as exclusion, treats conditionals/questions/existing systems as Unclear, and reverses polarity across conversation turns', async () => {
+    const dbl = runRuleBasedAnalysis('We cannot launch without responsive layout on mobile.', 'website', 'en');
+    expect(dbl.requirements.some((r) => r.polarity === 'exclude' && /responsive/i.test(r.description))).toBe(false);
+
+    const cond = runRuleBasedAnalysis('Build a contact form. If needed later, we can add live chat.', 'website', 'en');
+    const chat = cond.requirements.find((r) => /live chat/i.test(r.description + (r.quote ?? '')));
+    expect(chat?.classification).toBe('unclear');
+
+    const qRes = runRuleBasedAnalysis('Build a landing page. Do we need user login for visitors?', 'website', 'en');
+    expect(qRes.requirements.some((r) => r.polarity !== 'exclude' && r.classification === 'confirmed' && /login/i.test(r.description))).toBe(false);
+    expect(qRes.questions.some((q) => q.source === 'client_question')).toBe(true);
+
+    const existing = runRuleBasedAnalysis('We already have a WordPress backend.', 'website', 'en');
+    expect(existing.requirements.some((r) => /wordpress/i.test(r.description) && r.classification === 'unclear')).toBe(true);
+
+    const { analyseConversationThread, buildConversationUpdatedBrief } = await import('../src/engine/conversation.ts');
+    const thread = analyseConversationThread({
+      projectType: 'website',
+      messages: [
+        {
+          id: 't1',
+          sender: 'Client',
+          role: 'client',
+          timestamp: '2026-07-01T10:00:00.000Z',
+          text: 'Need a clinic website with blog and contact form.',
+          sourceFormat: 'plain',
+          orderIndex: 0,
+        },
+        {
+          id: 't2',
+          sender: 'Client',
+          role: 'client',
+          timestamp: '2026-07-02T10:00:00.000Z',
+          text: 'Actually do not add a blog.',
+          sourceFormat: 'plain',
+          orderIndex: 1,
+        },
+      ],
+    });
+    const brief = buildConversationUpdatedBrief(thread);
+    expect(
+      brief.confirmed.some((d) => d.polarity !== 'exclude' && /blog/i.test(d.description))
+    ).toBe(false);
+    expect(
+      brief.confirmed.some((d) => d.polarity === 'exclude' && /blog/i.test(d.description))
+    ).toBe(true);
+  });
+
+  it('tracks client exclusions in Scope Agreement Not included (client said not needed) and executes expanded self-test suite', async () => {
+    const { runSelfTestSuite } = await import('../src/engine/selfTestCases.ts');
+    const suite = runSelfTestSuite();
+    const sentenceResults = suite.results.filter((r) => r.group === 'sentence');
+    expect(sentenceResults.length).toBeGreaterThanOrEqual(10);
+    expect(sentenceResults.every((r) => r.passed)).toBe(true);
+  });
+});
+
 
 
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowRight, MessageSquareText, Sparkles } from 'lucide-react';
-import { PROJECT_TYPE_LABELS, type AnalysisState } from '../engine';
+import { PROJECT_TYPE_LABELS, type AnalysisState } from '../engine/core';
 import { OfficialReplyComposer, type ReplyFocusSeed } from './OfficialReplyComposer';
 import { Button, Card, EmptyState, PageHeader, Toast } from './ui';
 

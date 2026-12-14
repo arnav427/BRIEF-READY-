@@ -91,6 +91,7 @@ export function computeDeterministicScopeHash(analysis: AnalysisState): string {
     .filter(
       (r) =>
         !r.dismissed &&
+        r.polarity !== 'exclude' &&
         r.classification === 'confirmed' &&
         (r.verification === 'verified' || r.userApproved)
     )
@@ -147,6 +148,7 @@ export function buildApprovalSnapshot(params: {
     .filter(
       (r) =>
         !r.dismissed &&
+        r.polarity !== 'exclude' &&
         r.classification === 'confirmed' &&
         (r.verification === 'verified' || r.userApproved)
     )

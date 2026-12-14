@@ -5,7 +5,7 @@ import {
   formatShortDate,
   type Requirement,
   type TimelineItem,
-} from '../engine';
+} from '../engine/core';
 import { Badge, type BadgeTone } from './ui';
 
 interface TimelineVisualizationProps {
@@ -56,7 +56,7 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
         <h3 className="text-sm font-bold text-[#10243A] dark:text-white">
           No deadline or revision items found
         </h3>
-        <p className="text-xs text-[#64748B] dark:text-slate-400 max-w-md mx-auto">
+        <p className="text-xs text-[#475569] dark:text-slate-400 max-w-md mx-auto">
           Requirements categorised as Deadline or Revision appear on this date-based view once
           detected or added manually.
         </p>
@@ -71,12 +71,12 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
           <h3 className="text-xs font-bold text-[#10243A] dark:text-white">
             Deadline &amp; Revision Timeline
           </h3>
-          <p className="text-xs text-[#64748B] dark:text-slate-400">
+          <p className="text-xs text-[#475569] dark:text-slate-400">
             Maps requirements tagged as Deadline or Revision onto a chronological date track. Click any item to highlight its quote in the source request.
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-[#64748B] dark:text-slate-400 tabular-nums">
+        <div className="flex items-center gap-3 text-xs text-[#475569] dark:text-slate-400 tabular-nums">
           <span>{model.scheduled.length} dated</span>
           <span aria-hidden="true">·</span>
           <span>{model.unscheduled.length} unscheduled</span>
@@ -85,13 +85,13 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
 
       {/* Graphical Date Axis */}
       <div className="p-4 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] space-y-4">
-        <div className="flex items-center justify-between text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+        <div className="flex items-center justify-between text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
           <span>Start: {formatShortDate(model.minDate)}</span>
           <span>Horizon: {formatShortDate(model.maxDate)}</span>
         </div>
 
         {model.scheduled.length === 0 ? (
-          <div className="py-5 text-center text-xs text-[#64748B] dark:text-slate-400 border-t border-b border-dashed border-[#E2E8F0] dark:border-[#1E3A5F]">
+          <div className="py-5 text-center text-xs text-[#475569] dark:text-slate-400 border-t border-b border-dashed border-[#E2E8F0] dark:border-[#1E3A5F]">
             No concrete calendar dates detected yet — confirm an exact date below or answer an open timeline question to place milestones on the date axis.
           </div>
         ) : (
@@ -143,7 +143,7 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
                 <span
                   key={tick.isoDate}
                   style={{ left: `${tick.percent}%` }}
-                  className={`absolute top-0 text-[10px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums whitespace-nowrap ${
+                  className={`absolute top-0 text-[10px] font-mono text-[#475569] dark:text-slate-400 tabular-nums whitespace-nowrap ${
                     idx === 0
                       ? 'translate-x-0'
                       : idx === model.ticks.length - 1
@@ -189,7 +189,7 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
                       <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                         {item.label}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#64748B] dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#475569] dark:text-slate-400">
                         <Badge tone={STATUS_BADGE_TONE[item.classification]}>
                           {STATUS_LABEL[item.classification]}
                         </Badge>
@@ -210,7 +210,7 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
                     <div className="text-xs font-mono font-semibold text-[#2563EB] dark:text-[#22D3EE] tabular-nums">
                       {item.isoDate}
                     </div>
-                    <div className="text-[11px] text-[#64748B] dark:text-slate-400">
+                    <div className="text-[11px] text-[#475569] dark:text-slate-400">
                       {item.precision === 'relative_estimate' ? 'Relative estimate' : 'Target date'}
                     </div>
                   </div>
@@ -250,12 +250,12 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
                   }`}
                 >
                   <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                    <Icon className="w-3.5 h-3.5 mt-0.5 text-[#64748B] dark:text-slate-400 shrink-0" />
+                    <Icon className="w-3.5 h-3.5 mt-0.5 text-[#475569] dark:text-slate-400 shrink-0" />
                     <div className="min-w-0 space-y-1">
                       <div className="text-xs font-semibold text-[#10243A] dark:text-white">
                         {item.label}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#64748B] dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#475569] dark:text-slate-400">
                         <Badge tone={STATUS_BADGE_TONE[item.classification]}>
                           {STATUS_LABEL[item.classification]}
                         </Badge>
@@ -272,7 +272,7 @@ export const TimelineVisualization: React.FC<TimelineVisualizationProps> = ({
                     </div>
                   </div>
 
-                  <span className="text-[11px] text-[#64748B] dark:text-slate-400 shrink-0">
+                  <span className="text-[11px] text-[#475569] dark:text-slate-400 shrink-0">
                     {item.dateLabel}
                   </span>
                 </button>

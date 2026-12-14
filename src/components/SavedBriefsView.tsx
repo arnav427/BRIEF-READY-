@@ -15,13 +15,11 @@ import {
 import {
   buildStructuredBrief,
   calculateClarityScore,
-  downloadBriefAsPdf,
-  downloadReadinessReportPdf,
   formatBriefAsMarkdown,
   PROJECT_TYPE_LABELS,
   type AnalysisState,
   type SavedProject,
-} from '../engine';
+} from '../engine/core';
 import { Badge, Button, Card, EmptyState, Input, PageHeader } from './ui';
 
 interface SavedBriefsViewProps {
@@ -146,6 +144,7 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
       projectType: analysis.projectType,
       brief,
       clarity: analysis.clarity,
+      requirements: analysis.requirements,
     });
     try {
       await navigator.clipboard.writeText(md);
@@ -182,7 +181,7 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
 
       {briefCards.length > 0 && (
         <div className="relative max-w-sm">
-          <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[#475569] dark:text-slate-300 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <Input
             type="search"
             value={search}
@@ -233,7 +232,7 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B] dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[#475569] dark:text-slate-400">
                         <span>{PROJECT_TYPE_LABELS[card.analysis.projectType]}</span>
                         {card.isTemporaryActive && (
                           <Badge tone="info" icon={Sparkles}>
@@ -261,11 +260,11 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
                     </Badge>
                   </div>
 
-                  <p className="text-xs text-[#64748B] dark:text-slate-300 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-[#475569] dark:text-slate-300 line-clamp-2 leading-relaxed">
                     {brief.overview}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B] dark:text-slate-400 tabular-nums">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#475569] dark:text-slate-400 tabular-nums">
                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {brief.deliverables.length} deliverables
@@ -325,6 +324,7 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
                           projectType: card.analysis.projectType,
                           brief: briefDoc,
                           clarity: card.analysis.clarity,
+                          requirements: card.analysis.requirements,
                         });
                         const slug = card.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
                         downloadMdFile(`${slug || 'briefready-scope'}.md`, md);
@@ -337,11 +337,13 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
                       size="xs"
                       leadingIcon={FileDown}
                       onClick={() => {
-                        downloadBriefAsPdf({
-                          title: card.title,
-                          analysis: card.analysis,
+                        void import('../engine/pdfExport').then(({ downloadBriefAsPdf }) => {
+                          downloadBriefAsPdf({
+                            title: card.title,
+                            analysis: card.analysis,
+                          });
+                          onNotify(`Brief PDF downloaded for “${card.title}”.`);
                         });
-                        onNotify(`Brief PDF downloaded for “${card.title}”.`);
                       }}
                     >
                       Brief PDF
@@ -351,21 +353,25 @@ export const SavedBriefsView: React.FC<SavedBriefsViewProps> = ({
                       size="xs"
                       leadingIcon={FileCheck2}
                       onClick={() => {
-                        void downloadReadinessReportPdf({
-                          title: card.title,
-                          analysis: card.analysis,
-                          projectVersion: card.project?.version ?? 1,
-                          scopeChanges: card.analysis.scopeChanges,
-                          approvalSnapshot:
-                            card.analysis.approvalSnapshots?.[
-                              card.analysis.approvalSnapshots.length - 1
-                            ] ?? null,
-                          latestReviewRequest:
-                            card.analysis.reviewRequests?.[
-                              card.analysis.reviewRequests.length - 1
-                            ] ?? null,
+                        void import('../engine/pdfExport').then(
+                          ({ downloadReadinessReportPdf }) =>
+                            downloadReadinessReportPdf({
+                              title: card.title,
+                              analysis: card.analysis,
+                              projectVersion: card.project?.version ?? 1,
+                              scopeChanges: card.analysis.scopeChanges,
+                              approvalSnapshot:
+                                card.analysis.approvalSnapshots?.[
+                                  card.analysis.approvalSnapshots.length - 1
+                                ] ?? null,
+                              latestReviewRequest:
+                                card.analysis.reviewRequests?.[
+                                  card.analysis.reviewRequests.length - 1
+                                ] ?? null,
+                            })
+                        ).then(() => {
+                          onNotify(`Readiness Certificate PDF downloaded for “${card.title}”.`);
                         });
-                        onNotify(`Readiness Certificate PDF downloaded for “${card.title}”.`);
                       }}
                     >
                       Readiness PDF

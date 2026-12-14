@@ -19,7 +19,7 @@ import {
   type ReplyPurpose,
   type ReplyTone,
   type ReplyableItem,
-} from '../engine';
+} from '../engine/core';
 import { Badge, type BadgeTone, Button, Input, Select, Textarea } from './ui';
 
 export interface ReplyFocusSeed {
@@ -346,7 +346,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
           <h3 className="text-sm font-bold text-[#10243A] dark:text-white">
             Message Composer
           </h3>
-          <p className="text-xs text-[#64748B] dark:text-slate-400">
+          <p className="text-xs text-[#475569] dark:text-slate-400">
             Generate structured messages from verified quotes, clarifications, and scope changes across Email, Messages, or WhatsApp.
           </p>
         </div>
@@ -367,7 +367,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#2563EB] text-white shadow-xs'
-                    : 'text-[#64748B] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white'
+                    : 'text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -395,7 +395,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
               </option>
             ))}
           </Select>
-          <span className="block text-[11px] text-[#64748B] dark:text-slate-400">
+          <span className="block text-[11px] text-[#475569] dark:text-slate-400">
             {activeTemplateMeta.description}
           </span>
         </label>
@@ -545,7 +545,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
                 <button
                   type="button"
                   onClick={() => setRepliedToContent('')}
-                  className="text-[#64748B] hover:text-[#10243A] dark:hover:text-white whitespace-nowrap shrink-0"
+                  className="text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white whitespace-nowrap shrink-0"
                 >
                   Clear
                 </button>
@@ -632,7 +632,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
             <button
               type="button"
               onClick={() => setSelectedIds([])}
-              className="text-[#64748B] hover:text-[#10243A] dark:hover:text-white"
+              className="text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white"
             >
               None
             </button>
@@ -640,7 +640,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
         </div>
 
         {replyableItems.length === 0 ? (
-          <p className="p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-xs text-[#64748B] dark:text-slate-400">
+          <p className="p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-xs text-[#475569] dark:text-slate-400">
             No unclear phrases, open questions, or scope changes are active. You can still compose a confirmation or approval reply below.
           </p>
         ) : (
@@ -662,7 +662,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
                           {KIND_LABELS[item.kind]}
                         </Badge>
                         {item.quote && (
-                          <span dir="auto" className="italic text-[#64748B] dark:text-slate-400">
+                          <span dir="auto" className="italic text-[#475569] dark:text-slate-400">
                             “{item.quote}”
                           </span>
                         )}
@@ -720,7 +720,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
 
           {includeConfirmedSummary && confirmedRequirements.length > 0 && (
             <div className="p-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33]/60 space-y-1.5">
-              <div className="text-[11px] font-semibold text-[#64748B] dark:text-slate-400">
+              <div className="text-[11px] font-semibold text-[#475569] dark:text-slate-400">
                 Confirmed items included ({selectedConfirmedIds.length} of {confirmedRequirements.length}):
               </div>
               <div className="max-h-32 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -743,7 +743,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
           )}
 
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+            <span className="text-xs font-medium text-[#475569] dark:text-slate-400">
               Additional notes (optional — appended before sign-off)
             </span>
             <Input
@@ -760,7 +760,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
       {/* Live Preview & Actions */}
       <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E3A5F] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs text-[#64748B] dark:text-slate-400 flex flex-wrap items-center gap-x-2">
+          <div className="text-xs text-[#475569] dark:text-slate-400 flex flex-wrap items-center gap-x-2">
             <span className="font-bold text-[#10243A] dark:text-white">
               {activeChannelMeta.label} Draft
             </span>
@@ -804,7 +804,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
 
         {channel === 'email' && (
           <label className="block space-y-1">
-            <span className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">
+            <span className="text-[11px] font-medium text-[#475569] dark:text-slate-400">
               Email Subject
             </span>
             <Input
@@ -827,7 +827,7 @@ export const OfficialReplyComposer: React.FC<OfficialReplyComposerProps> = ({
           />
         </label>
 
-        <div className="flex items-center gap-2 text-[11px] text-[#64748B] dark:text-slate-400">
+        <div className="flex items-center gap-2 text-[11px] text-[#475569] dark:text-slate-400">
           <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#22D3EE] shrink-0" />
           <span>
             Evidence-grounded draft: built strictly from verified client quotes, open questions,

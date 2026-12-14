@@ -26,3 +26,6 @@
 11. **PII Leak on Users Collection**: User B attempting `get /users/uid_a` or `list /users`.
 12. **Orphaned / Mutated Audit Event**: User A creating `/projects/nonexistent/history/ev1` or attempting `update` on an immutable `/projects/proj_a/history/ev1`.
 13. **Review Link Enumeration / Replay / Snapshot Tampering**: Anonymous client attempting `list /reviewLinks`, updating a revoked/expired `/reviewLinks/{tokenHash}`, responding twice after `status != 'awaiting_client_review'`, or altering `snapshot` / `ownerUid` during response.
+14. **Immutable Scope Version Mutation / Decided Change Request Replay**: Any user attempting `update` on `/projects/{projectId}/scopeVersions/{versionId}` (`allow update: if false;`), creating a ScopeVersion with `immutable: false`, or mutating `/projects/{projectId}/changeRequests/{crId}` after `status` becomes `'approved'` or `'rejected'`.
+15. **Cross-Tenant Conversation Thread Access**: User B attempting to read/write `/projects/proj_a/conversations/{threadId}` without matching parent `ownerUid`.
+

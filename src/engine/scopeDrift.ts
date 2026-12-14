@@ -1,5 +1,7 @@
 import { sha256HexSync } from './hash';
+import { assessInputQuality } from './inputQuality';
 import { runRuleBasedAnalysis } from './rules';
+import { assessChangeImpact, getLatestScopeVersion } from './scopeControl';
 import { normalise, verifyQuote } from './verify';
 import type {
   AnalysisLanguage,
@@ -96,17 +98,33 @@ export interface ScopeDriftBaselineResolution {
   baselineOriginalText: string;
   isClientApprovedBaseline: boolean;
   approvedSnapshotVersion: number | null;
+  approvedVersionLabel?: string | null;
+  approvedVersionId?: string | null;
   approvedAt: string | null;
   snapshotScopeSummary: string | null;
 }
 
 /**
  * Resolves the authoritative baseline for Scope Drift Comparison:
- * - When a client-approved snapshot exists (from `approvalSnapshots` linked to an
- *   `approved` review request), defaults strictly to that immutable approved baseline.
- * - Otherwise falls back to active non-dismissed confirmed/verified draft requirements.
+ * 1. Latest immutable approved `ScopeVersion` (e.g. v1.0, v1.1, v2.0) when available.
+ * 2. Legacy client-approved `ApprovalSnapshot` linked to an `approved` review request.
+ * 3. Fallback to active non-dismissed confirmed/verified draft requirements.
  */
 export function resolveScopeDriftBaseline(analysis: AnalysisState): ScopeDriftBaselineResolution {
+  const latestVersion = getLatestScopeVersion(analysis.scopeVersions);
+  if (latestVersion) {
+    return {
+      baselineRequirements: latestVersion.requirements.map((r) => ({ ...r })),
+      baselineOriginalText: `${latestVersion.scopeSummary}\n${analysis.originalText}`,
+      isClientApprovedBaseline: true,
+      approvedSnapshotVersion: latestVersion.semanticMajor,
+      approvedVersionLabel: latestVersion.version,
+      approvedVersionId: latestVersion.id,
+      approvedAt: latestVersion.approvedAt,
+      snapshotScopeSummary: latestVersion.scopeSummary,
+    };
+  }
+
   const requests = analysis.reviewRequests ?? [];
   const snapshots = analysis.approvalSnapshots ?? [];
 
@@ -134,6 +152,8 @@ export function resolveScopeDriftBaseline(analysis: AnalysisState): ScopeDriftBa
         baselineOriginalText: `${matchedSnap.scopeSummary}\n${analysis.originalText}`,
         isClientApprovedBaseline: true,
         approvedSnapshotVersion: matchedSnap.version,
+        approvedVersionLabel: `${matchedSnap.version}.0`,
+        approvedVersionId: matchedSnap.id,
         approvedAt: approvedReq.respondedAt ?? matchedSnap.createdAt,
         snapshotScopeSummary: matchedSnap.scopeSummary,
       };
@@ -211,7 +231,18 @@ function findBestBaselineMatch(
 
   for (const base of baselineItems) {
     if (base.dismissed || base.classification === 'missing') continue;
-    const baseCorpus = `${base.description} ${base.quote ?? ''}`;
+    const baseFocus =
+      base.quote &&
+      base.start != null &&
+      base.focusStart != null &&
+      base.focusEnd != null &&
+      base.focusEnd > base.focusStart
+        ? base.quote.slice(
+            Math.max(0, base.focusStart - base.start),
+            Math.min(base.quote.length, base.focusEnd - base.start)
+          )
+        : base.quote ?? '';
+    const baseCorpus = `${base.description} ${baseFocus}`;
     const baseTokens = extractTokens(baseCorpus);
     const baseSet = new Set(baseTokens);
     let score = jaccardSimilarity(candTokens, baseTokens);
@@ -283,6 +314,10 @@ export function detectScopeDrift(params: DetectScopeDriftParams): ScopeChangeRec
 
   const trimmed = newMessage.trim();
   if (!trimmed) return [];
+  const inputQuality = assessInputQuality(trimmed);
+  if (!inputQuality.isAnalysable && !/(?:\$|₹|€|£)\s*\d/.test(trimmed)) {
+    return [];
+  }
 
   const now = new Date().toISOString();
   const activeBaseline = baselineRequirements.filter(
@@ -303,10 +338,21 @@ export function detectScopeDrift(params: DetectScopeDriftParams): ScopeChangeRec
   const seenNormalizedQuotes = new Set<string>();
   const coveredSpans: Array<{ start: number; end: number; classification: ScopeDriftClassification }> = [];
 
-  const pushRecord = (rec: ScopeChangeRecord) => {
-    const qKey = rec.newQuote ? normalise(rec.newQuote) : normalise(rec.title);
+  const pushRecord = (rec: ScopeChangeRecord, uniqueSuffix?: string) => {
+    const baseKey = rec.newQuote ? normalise(rec.newQuote) : normalise(rec.title);
+    const qKey = uniqueSuffix ? `${baseKey}::${uniqueSuffix}` : baseKey;
     if (seenNormalizedQuotes.has(qKey)) return;
     seenNormalizedQuotes.add(qKey);
+
+    const impactAssessment =
+      rec.impactAssessment ??
+      assessChangeImpact({
+        classification: rec.classification,
+        newQuote: rec.newQuote,
+        proposedDescription: rec.description,
+        baselineQuote: rec.baselineQuote,
+        baselineRequirements: activeBaseline,
+      });
 
     const prior = rec.newQuote ? priorByQuote.get(normalise(rec.newQuote)) : undefined;
     if (prior) {
@@ -316,9 +362,13 @@ export function detectScopeDrift(params: DetectScopeDriftParams): ScopeChangeRec
         decision: prior.decision,
         dismissReason: prior.dismissReason,
         detectedAt: prior.detectedAt,
+        impactAssessment,
       });
     } else {
-      records.push(rec);
+      records.push({
+        ...rec,
+        impactAssessment,
+      });
     }
   };
 
@@ -447,13 +497,24 @@ export function detectScopeDrift(params: DetectScopeDriftParams): ScopeChangeRec
       continue;
     }
 
-    const candText = `${req.quote ?? ''} ${req.description}`;
+    const focusSlice =
+      req.quote &&
+      req.start != null &&
+      req.focusStart != null &&
+      req.focusEnd != null &&
+      req.focusEnd > req.focusStart
+        ? req.quote.slice(
+            Math.max(0, req.focusStart - req.start),
+            Math.min(req.quote.length, req.focusEnd - req.start)
+          )
+        : req.quote ?? '';
+    const candText = `${focusSlice} ${req.description}`;
     const match = findBestBaselineMatch(candText, req.category, activeBaseline);
 
     // Also check literal substring existence in baseline original text
     const normBaselineOrig = normalise(baselineOriginalText);
     const literalInBaseline =
-      req.quote && normalise(req.quote).length >= 8 && normBaselineOrig.includes(normalise(req.quote));
+      focusSlice && normalise(focusSlice).length >= 6 && normBaselineOrig.includes(normalise(focusSlice));
 
     let classification: ScopeDriftClassification;
     let reason: string;
@@ -491,33 +552,45 @@ export function detectScopeDrift(params: DetectScopeDriftParams): ScopeChangeRec
       reason = 'New confirmed specification not found in the current baseline.';
     }
 
-    pushRecord({
-      id: deterministicDriftId('req', `${i}:${req.id}:${req.quote ?? req.description}`),
-      title: req.description,
-      description: req.quote ? `Client stated: “${req.quote}”` : req.description,
-      classification,
-      decision: 'pending_review',
-      newQuote: req.quote,
-      newStart: req.start,
-      newEnd: req.end,
-      verification: req.verification,
-      similarity: match.score,
-      baselineRequirementId: (categoryPeer ?? match.item)?.id ?? null,
-      baselineQuote: (categoryPeer ?? match.item)?.quote ?? null,
-      baselineDescription: (categoryPeer ?? match.item)?.description ?? null,
-      reason,
-      impactSummary: buildQualitativeImpact(classification),
-      needsReview,
-      source: 'rules',
-      detectedAt: now,
-      updatedAt: now,
-    });
+    pushRecord(
+      {
+        id: deterministicDriftId('req', `${i}:${req.id}:${req.quote ?? req.description}`),
+        title: req.description,
+        description: req.quote ? `Client stated: “${req.quote}”` : req.description,
+        classification,
+        decision: 'pending_review',
+        newQuote: req.quote,
+        newStart: req.start,
+        newEnd: req.end,
+        verification: req.verification,
+        similarity: match.score,
+        baselineRequirementId: (categoryPeer ?? match.item)?.id ?? null,
+        baselineQuote: (categoryPeer ?? match.item)?.quote ?? null,
+        baselineDescription: (categoryPeer ?? match.item)?.description ?? null,
+        reason,
+        impactSummary: buildQualitativeImpact(classification),
+        needsReview,
+        source: 'rules',
+        detectedAt: now,
+        updatedAt: now,
+      },
+      `${req.focusStart ?? ''}:${req.focusEnd ?? ''}:${req.category}`
+    );
   }
 
   // 3. Fallback: if message has content and nothing matched rules/cues yet, surface each clause for review
+  // (ignoring pure social greetings/acknowledgements so polite messages aren't misclassified as scope additions)
+  const SOCIAL_PHRASE =
+    '(?:hi|hello|hey|good\\s+(?:morning|afternoon|evening|night)|thanks?(?:\\s+(?:a\\s+lot|very\\s+much|so\\s+much|team))?|thank\\s+you(?:\\s+(?:so\\s+much|very\\s+much))?|ok(?:ay)?|got\\s+it|noted|sounds?\\s+good|looks?\\s+good|talk\\s+(?:to\\s+you\\s+)?soon|speak\\s+soon|see\\s+you\\s+soon|nice\\s+(?:talking|speaking|chatting|meeting)\\s+(?:to|with)\\s+you|best\\s+regards|regards|cheers)';
+  const SOCIAL_ACKNOWLEDGEMENT_RE = new RegExp(
+    `^${SOCIAL_PHRASE}(?:[!,\\s]+${SOCIAL_PHRASE})*[!.,\\s]*$`,
+    'i'
+  );
+
   if (records.length === 0) {
     for (let i = 0; i < clauses.length; i++) {
       const clause = clauses[i];
+      if (SOCIAL_ACKNOWLEDGEMENT_RE.test(clause.text.trim())) continue;
       const match = findBestBaselineMatch(clause.text, null, activeBaseline);
       const ver = verifyQuote(newMessage, clause.text);
       const classification: ScopeDriftClassification =

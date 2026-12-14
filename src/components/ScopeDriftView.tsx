@@ -15,6 +15,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { AI_CONFIG } from '../config/ai';
 import {
   PROJECT_TYPE_LABELS,
   resolveScopeDriftBaseline,
@@ -24,7 +25,7 @@ import {
   type ScopeChangeRecord,
   type ScopeDriftClassification,
   type ScopeDriftDecision,
-} from '../engine';
+} from '../engine/core';
 import {
   Badge,
   type BadgeTone,
@@ -60,6 +61,9 @@ interface ScopeDriftViewProps {
   isSignedIn?: boolean;
   onOpenAuth?: () => void;
   aiBudgetNotice?: string | null;
+  aiUnavailableNotice?: string | null;
+  onCancelAi?: () => void;
+  onCreateChangeRequest?: (change: ScopeChangeRecord) => void;
 }
 
 const DRIFT_LABELS: Record<ScopeDriftClassification, string> = {
@@ -107,11 +111,15 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
   isSignedIn = true,
   onOpenAuth,
   aiBudgetNotice,
+  aiUnavailableNotice,
+  onCancelAi,
+  onCreateChangeRequest,
 }) => {
   const [useAiAssist, setUseAiAssist] = useState(false);
   const [filterClass, setFilterClass] = useState<'all' | ScopeDriftClassification>('all');
   const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [dismissReasonDraft, setDismissReasonDraft] = useState('');
+  const [driftError, setDriftError] = useState<string | null>(null);
 
   const scopeChanges = analysis?.scopeChanges ?? [];
   const summary = useMemo(() => summarizeScopeDrift(scopeChanges), [scopeChanges]);
@@ -227,7 +235,9 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               {baselineResolution?.isClientApprovedBaseline ? (
                 <Badge tone="success" icon={CheckCircle2}>
-                  Client-Approved v{baselineResolution.approvedSnapshotVersion}
+                  {baselineResolution.approvedVersionLabel
+                    ? `Approved v${baselineResolution.approvedVersionLabel}`
+                    : `Client-Approved v${baselineResolution.approvedSnapshotVersion}`}
                 </Badge>
               ) : (
                 <Badge tone="warning" icon={Clock}>
@@ -238,7 +248,7 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                 Reference Scope
               </h2>
             </div>
-            <span className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+            <span className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
               {baselineItems.length} confirmed
             </span>
           </div>
@@ -259,7 +269,7 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                     <div className="text-xs font-semibold text-[#10243A] dark:text-white leading-snug">
                       {item.description}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#64748B] dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#475569] dark:text-slate-400">
                       <span className="capitalize">{item.category.replace('_', ' ')}</span>
                       {item.quote && (
                         <>
@@ -278,7 +288,7 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
             <ExpandablePanel title="View original client message excerpt">
               <p
                 dir="auto"
-                className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed whitespace-pre-wrap bg-[#F5F8FD] dark:bg-[#071A33] p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F]"
+                className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed whitespace-pre-wrap bg-[#F5F8FD] dark:bg-[#071A33] p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F]"
               >
                 {analysis.originalText}
               </p>
@@ -315,14 +325,29 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                 Paste follow-up client email, WhatsApp, or chat message
               </span>
               <Textarea
+                id="drift-followup-input"
                 dir="auto"
                 rows={7}
                 value={newMessageText}
-                onChange={(e) => onNewMessageTextChange(e.target.value)}
+                aria-invalid={Boolean(driftError) || newMessageText.length > AI_CONFIG.maxInputChars}
+                onChange={(e) => {
+                  onNewMessageTextChange(e.target.value);
+                  if (driftError) setDriftError(null);
+                }}
                 placeholder="Paste the client's new message requesting additions, deadline shifts, removals, or modifications..."
-                className="leading-relaxed"
+                className={`leading-relaxed ${
+                  Boolean(driftError) || newMessageText.length > AI_CONFIG.maxInputChars
+                    ? '!border-rose-400 dark:!border-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20'
+                    : ''
+                }`}
               />
             </label>
+
+            {driftError && (
+              <p role="alert" className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                {driftError}
+              </p>
+            )}
 
             <div className="p-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33]/70 space-y-2.5">
               <div className="flex items-start justify-between gap-3">
@@ -334,7 +359,7 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                     <Sparkles className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#22D3EE]" />
                     <span>Optional AI semantic scope comparison</span>
                   </label>
-                  <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+                  <p className="text-[11px] text-[#475569] dark:text-slate-400">
                     Deterministic rules always run locally first. Opting in sends only the baseline
                     list and new message above; every quote is verified and nothing is auto-approved.
                   </p>
@@ -376,25 +401,65 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                   {aiBudgetNotice}
                 </div>
               )}
+              {aiUnavailableNotice && (
+                <div
+                  role="status"
+                  className="p-2.5 rounded-lg border border-amber-300/70 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200"
+                >
+                  {aiUnavailableNotice}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-[#64748B] dark:text-slate-400 font-mono tabular-nums">
-                {newMessageText.length.toLocaleString()} chars
+              <span
+                className={`text-[11px] font-mono tabular-nums ${
+                  newMessageText.length > AI_CONFIG.maxInputChars
+                    ? 'font-semibold text-rose-600 dark:text-rose-400'
+                    : 'text-[#475569] dark:text-slate-400'
+                }`}
+              >
+                {newMessageText.length.toLocaleString()} / {AI_CONFIG.maxInputChars.toLocaleString()} chars
               </span>
 
-              <Button
-                variant="primary"
-                leadingIcon={FileDiff}
-                disabled={comparingAi || !newMessageText.trim()}
-                onClick={() => void onCompareMessage(newMessageText, useAiAssist)}
-              >
-                {comparingAi
-                  ? 'Comparing scope...'
-                  : baselineResolution?.isClientApprovedBaseline
-                    ? 'Compare Against Approved Baseline'
-                    : 'Compare Against Draft Baseline'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {comparingAi && onCancelAi && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onCancelAi}
+                  >
+                    Cancel AI
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  leadingIcon={FileDiff}
+                  disabled={comparingAi || newMessageText.length > AI_CONFIG.maxInputChars}
+                  onClick={() => {
+                    if (!newMessageText.trim()) {
+                      setDriftError('Paste a follow-up client message before comparing against the baseline.');
+                      document.getElementById('drift-followup-input')?.focus();
+                      return;
+                    }
+                    if (newMessageText.length > AI_CONFIG.maxInputChars) {
+                      setDriftError(
+                        `Message exceeds the ${AI_CONFIG.maxInputChars.toLocaleString()} character limit.`
+                      );
+                      document.getElementById('drift-followup-input')?.focus();
+                      return;
+                    }
+                    setDriftError(null);
+                    void onCompareMessage(newMessageText, useAiAssist);
+                  }}
+                >
+                  {comparingAi
+                    ? 'Comparing scope...'
+                    : baselineResolution?.isClientApprovedBaseline
+                      ? 'Compare Against Approved Baseline'
+                      : 'Compare Against Draft Baseline'}
+                </Button>
+              </div>
             </div>
           </div>
         </Card>
@@ -405,20 +470,31 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
         <Card className="space-y-5">
           <SectionHeader
             title={`Detected Scope Changes (${summary.total})`}
-            subtitle="Review each detected change below. Uncertain items are flagged for manual verification and never alter your brief without explicit approval."
+            subtitle={
+              scopeChanges.some((c) => c.source === 'ai')
+                ? 'AI-Enhanced Comparison (verified against verbatim quotes) + Deterministic Rule Comparison. Nothing alters your brief without explicit approval.'
+                : 'Deterministic Rule Comparison (100% local). Uncertain items are flagged for manual verification and never alter your brief without explicit approval.'
+            }
             actions={
-              <Button
-                variant="outline"
-                size="xs"
-                leadingIcon={MessageSquare}
-                onClick={() =>
-                  onSendToCommunication(
-                    actionableForClient.length > 0 ? actionableForClient : scopeChanges
-                  )
-                }
-              >
-                Send to Client Messages
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={scopeChanges.some((c) => c.source === 'ai') ? 'info' : 'success'}>
+                  {scopeChanges.some((c) => c.source === 'ai')
+                    ? 'AI-Enhanced Comparison'
+                    : 'Deterministic Rule Comparison'}
+                </Badge>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  leadingIcon={MessageSquare}
+                  onClick={() =>
+                    onSendToCommunication(
+                      actionableForClient.length > 0 ? actionableForClient : scopeChanges
+                    )
+                  }
+                >
+                  Send to Client Messages
+                </Button>
+              </div>
             }
           />
 
@@ -494,7 +570,7 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                   <h3 className="text-sm font-bold text-[#10243A] dark:text-white leading-snug">
                     {change.title}
                   </h3>
-                  <p className="text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+                  <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
                     {change.reason} {change.impactSummary}
                   </p>
                 </div>
@@ -527,14 +603,50 @@ export const ScopeDriftView: React.FC<ScopeDriftViewProps> = ({
                   </div>
                 )}
 
+                {change.impactAssessment && (
+                  <ExpandablePanel
+                    title="7-Dimension Qualitative Impact"
+                    summary={change.impactAssessment.overallNote}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                      {change.impactAssessment.dimensions.map((d) => (
+                        <div
+                          key={d.dimension}
+                          className="p-2 rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545]"
+                        >
+                          <div className="font-semibold text-[#10243A] dark:text-white text-[11px]">
+                            {d.label}
+                          </div>
+                          <p className="text-[11px] text-[#475569] dark:text-slate-300 mt-0.5">
+                            {d.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </ExpandablePanel>
+                )}
+
                 {change.decision === 'dismissed' && change.dismissReason && (
-                  <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+                  <p className="text-[11px] text-[#475569] dark:text-slate-400">
                     Dismiss reason: {change.dismissReason}
                   </p>
                 )}
 
-                {/* 5 Explicit User Decision Actions */}
+                {/* Explicit User Decision Actions */}
                 <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center gap-2">
+                  {onCreateChangeRequest &&
+                    change.classification !== 'existing' &&
+                    change.classification !== 'already_included' && (
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        leadingIcon={Send}
+                        onClick={() => onCreateChangeRequest(change)}
+                      >
+                        Create Formal Change Request
+                      </Button>
+                    )}
+
                   <Button
                     variant={change.decision === 'accepted_addition' ? 'primary' : 'outline'}
                     size="xs"

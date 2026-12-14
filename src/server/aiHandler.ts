@@ -1,8 +1,14 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
 import { AI_CONFIG } from '../config/ai.ts';
 import { validateAndVerifyAiResponse, type VerifiedAiOutput } from '../engine/aiSchema.ts';
 import type { AnalysisLanguage, ProjectType } from '../engine/types.ts';
+import {
+  AiAttemptError,
+  AiRetryExhaustedError,
+  executeWithGeminiResilience,
+  type AiRetryOptions,
+} from './aiRetry.ts';
 import { TransactionalRateLimiter } from './rateLimiter.ts';
 
 const AiRequestBodySchema = z
@@ -21,7 +27,7 @@ const AiRequestBodySchema = z
       'general',
     ]),
     sourceLanguage: z
-      .enum(['en', 'hi', 'ar', 'es', 'fr', 'de', 'bn', 'ta', 'te', 'other'])
+      .enum(['en', 'hi', 'hinglish', 'mixed', 'ar', 'es', 'fr', 'de', 'bn', 'ta', 'te', 'other'])
       .default('en'),
     outputLanguage: z.enum(['en', 'hi', 'ar']).default('en'),
     consentConfirmed: z.literal(true),
@@ -37,6 +43,7 @@ export interface AiProvider {
     sourceLanguage: AnalysisLanguage;
     outputLanguage: string;
     timeoutMs: number;
+    signal?: AbortSignal;
   }): Promise<string>;
 }
 
@@ -104,7 +111,9 @@ const GEMINI_RESPONSE_SCHEMA = {
 
 const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
-  hi: 'Hindi',
+  hi: 'Hindi (Devanagari)',
+  hinglish: 'Hinglish (Romanized Hindi)',
+  mixed: 'Mixed English and Hindi / Hinglish',
   ar: 'Arabic',
   es: 'Spanish',
   fr: 'French',
@@ -117,9 +126,19 @@ const LANGUAGE_NAMES: Record<string, string> = {
 
 export function createGeminiProvider(apiKey: string | undefined): AiProvider {
   return {
-    async generateStructuredAnalysis({ text, projectType, sourceLanguage, outputLanguage, timeoutMs }) {
+    async generateStructuredAnalysis({
+      text,
+      projectType,
+      sourceLanguage,
+      outputLanguage,
+      timeoutMs,
+      signal,
+    }) {
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
         throw new Error('GEMINI_NOT_CONFIGURED');
+      }
+      if (signal?.aborted) {
+        throw new AiAttemptError('AI_CANCELLED', 'Cancelled', false);
       }
 
       const ai = new GoogleGenAI({
@@ -143,13 +162,21 @@ export function createGeminiProvider(apiKey: string | undefined): AiProvider {
       ].join('\n');
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let timedOut = false;
+      const onCallerAbort = () => controller.abort();
+      signal?.addEventListener('abort', onCallerAbort, { once: true });
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
 
       try {
         const callPromise = ai.models.generateContent({
           model: AI_CONFIG.model,
           contents: userPrompt,
           config: {
+            abortSignal: controller.signal,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             systemInstruction: AI_CONFIG.systemInstruction,
             responseMimeType: 'application/json',
             responseSchema: GEMINI_RESPONSE_SCHEMA,
@@ -157,13 +184,21 @@ export function createGeminiProvider(apiKey: string | undefined): AiProvider {
           },
         });
 
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          controller.signal.addEventListener('abort', () => {
-            reject(new Error('AI_TIMEOUT'));
-          });
+        const abortPromise = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            'abort',
+            () => {
+              if (signal?.aborted && !timedOut) {
+                reject(new AiAttemptError('AI_CANCELLED', 'Cancelled', false));
+              } else {
+                reject(new Error('AI_TIMEOUT'));
+              }
+            },
+            { once: true }
+          );
         });
 
-        const response = await Promise.race([callPromise, timeoutPromise]);
+        const response = await Promise.race([callPromise, abortPromise]);
         const rawText = response.text;
         if (!rawText || !rawText.trim()) {
           throw new Error('AI_EMPTY_RESPONSE');
@@ -171,6 +206,7 @@ export function createGeminiProvider(apiKey: string | undefined): AiProvider {
         return rawText;
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onCallerAbort);
       }
     },
   };
@@ -180,18 +216,31 @@ export interface AiHandlerHttpResult {
   status: number;
   headers?: Record<string, string>;
   body:
-    | { ok: true; data: VerifiedAiOutput; rateLimitRemaining: number }
-    | { ok: false; code: string; message: string; nextStep: string };
+    | {
+        ok: true;
+        data: VerifiedAiOutput;
+        rateLimitRemaining: number;
+        meta?: { attempts: number; retriedCount: number };
+      }
+    | {
+        ok: false;
+        code: string;
+        message: string;
+        nextStep: string;
+        meta?: { attempts: number; retriedCount: number };
+      };
 }
 
 /**
  * Pure, testable server handler for POST /api/ai-assist.
  * - Validates input strictly (length cap, explicit consent flag, allowed enums).
- * - Applies sliding-window rate limiting.
- * - Retries once on invalid JSON or timeout.
+ * - Applies sliding-window rate limiting once per request.
+ * - Retries transiently failing calls (429/500/502/503/network/timeout/JSON) with
+ *   bounded exponential backoff, jitter, and a strict overall timeout budget.
+ * - Cancels cleanly when caller AbortSignal triggers.
  * - Validates AI response against strict versioned schema AND runs deterministic
  *   `verifyQuote` before returning anything to the client.
- * - NEVER logs original client text or AI payloads.
+ * - NEVER logs original client text, API keys, or raw provider errors.
  */
 export async function handleAiAssistRequest(params: {
   rawBody: unknown;
@@ -199,6 +248,9 @@ export async function handleAiAssistRequest(params: {
   rateLimiter: TransactionalRateLimiter;
   provider: AiProvider;
   timeoutMs?: number;
+  overallTimeoutMs?: number;
+  signal?: AbortSignal;
+  retryOptions?: AiRetryOptions;
   globalDailyMaxRequests?: number;
 }): Promise<AiHandlerHttpResult> {
   const {
@@ -207,6 +259,9 @@ export async function handleAiAssistRequest(params: {
     rateLimiter,
     provider,
     timeoutMs = AI_CONFIG.requestTimeoutMs,
+    overallTimeoutMs = AI_CONFIG.overallTimeoutMs,
+    signal,
+    retryOptions,
     globalDailyMaxRequests = AI_CONFIG.globalDailyMaxRequests,
   } = params;
 
@@ -266,99 +321,96 @@ export async function handleAiAssistRequest(params: {
   }
 
   const { text, projectType, sourceLanguage, outputLanguage } = parsedBody.data;
-  const maxAttempts = 1 + AI_CONFIG.maxRetries;
-  let lastErrorCode = 'AI_UNAVAILABLE';
-  let lastErrorMessage = 'AI assistance could not be completed.';
 
-  // 3. Call provider with 1 retry on timeout or malformed JSON
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    try {
-      const rawText = await provider.generateStructuredAnalysis({
-        text,
-        projectType,
-        sourceLanguage,
-        outputLanguage,
-        timeoutMs,
-      });
+  try {
+    const resilientResult = await executeWithGeminiResilience<VerifiedAiOutput>({
+      context: 'analysis',
+      options: {
+        requestTimeoutMs: timeoutMs,
+        overallTimeoutMs,
+        signal,
+        ...retryOptions,
+      },
+      runAttempt: async ({ attemptTimeoutMs, signal: attemptSignal }) => {
+        const rawText = await provider.generateStructuredAnalysis({
+          text,
+          projectType,
+          sourceLanguage,
+          outputLanguage,
+          timeoutMs: attemptTimeoutMs,
+          signal: attemptSignal,
+        });
 
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(rawText);
-      } catch {
-        lastErrorCode = 'INVALID_AI_JSON';
-        lastErrorMessage = 'The AI provider returned malformed JSON that failed strict parsing.';
-        if (attempt < maxAttempts) continue;
-        break;
-      }
+        let parsedJson: unknown;
+        try {
+          parsedJson = JSON.parse(rawText);
+        } catch {
+          throw new AiAttemptError(
+            'INVALID_AI_JSON',
+            'The AI provider returned malformed JSON that failed strict parsing.',
+            true
+          );
+        }
 
-      const verified = validateAndVerifyAiResponse(
-        parsedJson,
-        text,
-        projectType,
-        sourceLanguage,
-        outputLanguage
-      );
+        const verified = validateAndVerifyAiResponse(
+          parsedJson,
+          text,
+          projectType,
+          sourceLanguage,
+          outputLanguage
+        );
 
-      if (!verified.ok) {
-        lastErrorCode = 'AI_SCHEMA_REJECTED';
-        lastErrorMessage = 'The AI response did not conform to BriefReady’s strict evidence schema.';
-        if (attempt < maxAttempts) continue;
-        break;
-      }
+        if (!verified.ok) {
+          throw new AiAttemptError(
+            'AI_SCHEMA_REJECTED',
+            'The AI response did not conform to BriefReady’s strict evidence schema.',
+            true
+          );
+        }
 
+        return verified.data;
+      },
+    });
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: resilientResult.value,
+        rateLimitRemaining: limit.remaining,
+        meta: {
+          attempts: resilientResult.attempts,
+          retriedCount: resilientResult.retriedCount,
+        },
+      },
+    };
+  } catch (err) {
+    if (err instanceof AiRetryExhaustedError) {
       return {
-        status: 200,
+        status: err.status,
+        headers: err.code === 'PROVIDER_QUOTA_EXCEEDED' ? { 'Retry-After': '60' } : undefined,
         body: {
-          ok: true,
-          data: verified.data,
-          rateLimitRemaining: limit.remaining,
+          ok: false,
+          code: err.code,
+          message: err.message,
+          nextStep: err.nextStep,
+          meta: {
+            attempts: err.attempts,
+            retriedCount: err.retriedCount,
+          },
         },
       };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      if (msg === 'GEMINI_NOT_CONFIGURED') {
-        return {
-          status: 503,
-          body: {
-            ok: false,
-            code: 'GEMINI_NOT_CONFIGURED',
-            message: 'Gemini API is not configured on the server.',
-            nextStep: 'Your browser-based deterministic analysis is already complete and ready to edit.',
-          },
-        };
-      }
-      if (msg === 'AI_TIMEOUT') {
-        lastErrorCode = 'AI_TIMEOUT';
-        lastErrorMessage = 'The AI assist request timed out before returning a verified response.';
-        if (attempt < maxAttempts) continue;
-        break;
-      }
-      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
-        return {
-          status: 429,
-          headers: { 'Retry-After': '60' },
-          body: {
-            ok: false,
-            code: 'PROVIDER_QUOTA_EXCEEDED',
-            message: 'The Gemini API quota limit was reached.',
-            nextStep: 'Continue with the local deterministic results or retry later.',
-          },
-        };
-      }
-      lastErrorCode = 'AI_PROVIDER_ERROR';
-      lastErrorMessage = 'The AI provider encountered an unexpected error.';
-      if (attempt < maxAttempts) continue;
-      break;
     }
-  }
 
-  return {
-    status: 502,
-    body: {
-      ok: false,
-      code: lastErrorCode,
-      message: lastErrorMessage,
-      nextStep: 'Your deterministic browser-based analysis results are intact. You can continue reviewing or try AI assist again later.',
-    },
-  };
+    return {
+      status: 502,
+      body: {
+        ok: false,
+        code: 'AI_PROVIDER_ERROR',
+        message: 'Optional AI enhancement could not be completed. Deterministic results are preserved.',
+        nextStep:
+          'Your deterministic browser-based analysis results are intact. You can continue reviewing or try AI assist again later.',
+      },
+    };
+  }
 }

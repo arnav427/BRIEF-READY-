@@ -11,6 +11,7 @@ interface AiConsentModalProps {
   loading: boolean;
   onConfirmSend: () => void;
   onSkipAi: () => void;
+  onCancelAi?: () => void;
   onClose: () => void;
 }
 
@@ -21,6 +22,7 @@ export const AiConsentModal: React.FC<AiConsentModalProps> = ({
   loading,
   onConfirmSend,
   onSkipAi,
+  onCancelAi,
   onClose,
 }) => {
   if (!open) return null;
@@ -45,15 +47,21 @@ export const AiConsentModal: React.FC<AiConsentModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close AI consent dialog"
+            onClick={() => {
+              if (loading && onCancelAi) {
+                onCancelAi();
+              } else {
+                onClose();
+              }
+            }}
+            aria-label={loading ? 'Cancel AI request and close dialog' : 'Close AI consent dialog'}
             className="p-1.5 rounded-lg text-slate-500 hover:bg-[#F4F7FC] dark:hover:bg-[#13325C]"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="text-xs text-[#64748B] dark:text-slate-300 space-y-2 leading-relaxed">
+        <div className="text-xs text-[#475569] dark:text-slate-300 space-y-2 leading-relaxed">
           <p>
             <strong className="text-[#14243A] dark:text-white">Destination:</strong> Google Gemini API via BriefReady’s server-side endpoint (no account data or authentication tokens are sent).
           </p>
@@ -77,19 +85,29 @@ export const AiConsentModal: React.FC<AiConsentModalProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-[#1E3A5F]">
-          <button
-            type="button"
-            onClick={onSkipAi}
-            disabled={loading}
-            className="px-4 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#1E3A5F] text-[#14243A] dark:text-slate-200 hover:bg-[#F4F7FC] dark:hover:bg-[#13325C]"
-          >
-            Skip AI (use local rules only)
-          </button>
+          {loading && onCancelAi ? (
+            <button
+              type="button"
+              onClick={onCancelAi}
+              className="px-4 py-2 text-xs font-semibold rounded-xl border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors"
+            >
+              Cancel AI request
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSkipAi}
+              disabled={loading}
+              className="px-4 py-2 text-xs font-medium rounded-xl border border-slate-200 dark:border-[#1E3A5F] text-[#14243A] dark:text-slate-200 hover:bg-[#F4F7FC] dark:hover:bg-[#13325C]"
+            >
+              Skip AI (use local rules only)
+            </button>
+          )}
           <button
             type="button"
             onClick={onConfirmSend}
             disabled={loading}
-            className="px-4 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white hover:brightness-110 transition-all disabled:opacity-60"
+            className="px-4 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-[#2563EB] to-[#06B6D4] text-white hover:brightness-110 transition-all disabled:opacity-60 disabled:pointer-events-none"
           >
             {loading ? 'Sending & verifying...' : 'Send to AI'}
           </button>
@@ -137,10 +155,14 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
   const [title, setTitle] = useState(initialTitle);
   const [status, setStatus] = useState<ProjectStatus>(initialStatus);
 
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const titleInputRef = React.useRef<HTMLInputElement | null>(null);
+
   React.useEffect(() => {
     if (open) {
       setTitle(initialTitle);
       setStatus(initialStatus);
+      setTitleError(null);
     }
   }, [open, initialTitle, initialStatus]);
 
@@ -148,7 +170,12 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim()) {
+      setTitleError('Please enter a project title before saving.');
+      titleInputRef.current?.focus();
+      return;
+    }
+    setTitleError(null);
     onConfirmSave(title.trim(), status);
   };
 
@@ -180,7 +207,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label
               htmlFor="save-title-input"
@@ -189,15 +216,29 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
               Project title
             </label>
             <input
+              ref={titleInputRef}
               id="save-title-input"
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              required
+              aria-invalid={Boolean(titleError)}
+              aria-describedby={titleError ? 'save-title-error' : undefined}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (titleError) setTitleError(null);
+              }}
               maxLength={160}
               placeholder="e.g. Bakery Online Ordering Website"
-              className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-[#1E3A5F] bg-white dark:bg-[#071A33] text-[#14243A] dark:text-white"
+              className={`w-full px-3 py-2 text-sm rounded-xl border bg-white dark:bg-[#071A33] text-[#14243A] dark:text-white ${
+                titleError
+                  ? 'border-rose-400 dark:border-rose-600 focus:outline-none focus:ring-2 focus:ring-rose-500/20'
+                  : 'border-slate-200 dark:border-[#1E3A5F]'
+              }`}
             />
+            {titleError && (
+              <p id="save-title-error" role="alert" className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400">
+                {titleError}
+              </p>
+            )}
           </div>
 
           <div>
@@ -221,7 +262,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             </select>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-[#071A33] border border-slate-200 dark:border-[#1E3A5F] space-y-2 text-xs text-[#64748B] dark:text-slate-300">
+          <div className="p-3.5 rounded-xl bg-[#F4F7FC] dark:bg-[#071A33] border border-slate-200 dark:border-[#1E3A5F] space-y-2 text-xs text-[#475569] dark:text-slate-300">
             <div className="font-semibold text-[#14243A] dark:text-white">
               Data that will be stored in Cloud Firestore (scoped strictly to your account):
             </div>
@@ -236,7 +277,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
                 {questionsCount} clarification questions, manual brief edits, Clarity Score history, and audit change log.
               </li>
             </ul>
-            <p className="text-[11px] text-[#64748B] dark:text-slate-400 pt-1">
+            <p className="text-[11px] text-[#475569] dark:text-slate-400 pt-1">
               Retention: retained until you delete this project or delete your account in Settings &amp; Privacy. Never shared with other users.
             </p>
           </div>
@@ -262,7 +303,7 @@ export const SaveProjectModal: React.FC<SaveProjectModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving || !title.trim()}
+              disabled={saving}
               className="px-4 py-2 text-xs font-semibold rounded-xl bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition-colors disabled:opacity-60"
             >
               {saving ? 'Saving...' : isUpdating ? 'Confirm & Update' : 'Confirm & Save Project'}

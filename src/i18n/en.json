@@ -2,8 +2,12 @@
   "brand": "BriefReady",
   "tagline": "Make the scope clear before the work begins.",
   "nav": {
-    "analyse": "Create Project Brief",
+    "home": "Home",
+    "newBrief": "New Brief",
+    "analyse": "New Brief",
     "projects": "Projects",
+    "scopeControl": "Scope Control",
+    "client": "Client",
     "privacy": "Settings & Privacy",
     "signIn": "Sign In",
     "signOut": "Sign Out"
@@ -29,7 +33,8 @@
     "clear": "Clear",
     "saveProject": "Save project",
     "emptyError": "Please paste a client request before running analysis.",
-    "tooLongError": "Request exceeds the 8,000-character limit. Shorten the text to continue."
+    "tooLongError": "Request exceeds the 8,000-character limit. Shorten the text to continue.",
+    "unanalysableError": "This text does not look like a readable project brief. Paste a client message, email, or requirement notes."
   },
   "tabs": {
     "review": "Review",

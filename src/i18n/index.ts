@@ -39,6 +39,8 @@ export const ANALYSIS_LANGUAGE_OPTIONS: Array<{
 }> = [
   { code: 'en', label: 'English (Full rules)', ruleCoverage: 'full' },
   { code: 'hi', label: 'Hindi / हिन्दी (Basic rules)', ruleCoverage: 'basic' },
+  { code: 'hinglish', label: 'Hinglish / Romanized Hindi (Full rules)', ruleCoverage: 'full' },
+  { code: 'mixed', label: 'Mixed English + Hindi / Hinglish (Full rules)', ruleCoverage: 'full' },
   { code: 'ar', label: 'Arabic / العربية (RTL · AI recommended)', ruleCoverage: 'ai_only' },
   { code: 'es', label: 'Spanish / Español (AI recommended)', ruleCoverage: 'ai_only' },
   { code: 'fr', label: 'French / Français (AI recommended)', ruleCoverage: 'ai_only' },
@@ -46,7 +48,7 @@ export const ANALYSIS_LANGUAGE_OPTIONS: Array<{
   { code: 'bn', label: 'Bengali / বাংলা (AI recommended)', ruleCoverage: 'ai_only' },
   { code: 'ta', label: 'Tamil / தமிழ் (AI recommended)', ruleCoverage: 'ai_only' },
   { code: 'te', label: 'Telugu / తెలుగు (AI recommended)', ruleCoverage: 'ai_only' },
-  { code: 'other', label: 'Other / Mixed language', ruleCoverage: 'ai_only' },
+  { code: 'other', label: 'Other / Unsupported script (Verbatim + AI)', ruleCoverage: 'ai_only' },
 ];
 
 export function getDictionary(lang: SupportedUiLanguage): Dictionary {

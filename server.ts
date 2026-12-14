@@ -27,6 +27,16 @@ import {
   createOptionalRedisRateLimitBackend,
   TransactionalRateLimiter,
 } from './src/server/rateLimiter.ts';
+import {
+  isAppCheckEnforced,
+  validateOptionalAppCheck,
+  type VerifiedAppCheckToken,
+} from './src/server/appCheck.ts';
+import {
+  createFirestoreRestAccountDeleteStore,
+  handleAccountDeleteRequest,
+  type AccountDeleteStore,
+} from './src/server/accountDeleteHandler.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +47,10 @@ export interface CreateAppOptions {
   provider?: AiProvider;
   scopeDriftProvider?: ScopeDriftAiProvider;
   reviewLinkStore?: ReviewLinkStore;
+  accountDeleteStore?: AccountDeleteStore;
   verifyToken?: (token: string) => Promise<VerifiedFirebaseToken | null>;
+  verifyAppCheckToken?: (token: string) => Promise<VerifiedAppCheckToken | null>;
+  appCheckEnforced?: boolean;
   rateLimiter?: TransactionalRateLimiter;
   readRateLimiter?: TransactionalRateLimiter;
   requireSignInForAi?: boolean;
@@ -54,8 +67,8 @@ export function createApp(options: CreateAppOptions = {}) {
   const globalDailyMaxRequests =
     options.globalDailyMaxRequests ?? AI_CONFIG.globalDailyMaxRequests;
 
-  // Strict JSON body limit (slightly above 8,000-char payload + baseline items + metadata)
-  app.use(express.json({ limit: '64kb' }));
+  // Strict JSON body limit allowing max-length multi-byte UTF-8 payloads (e.g. Hindi/Arabic 8,000 + 16,000 chars) + metadata
+  app.use(express.json({ limit: '160kb' }));
 
   const redisBackend = createOptionalRedisRateLimitBackend();
   const rateLimiter =
@@ -73,6 +86,9 @@ export function createApp(options: CreateAppOptions = {}) {
   const scopeDriftProvider =
     options.scopeDriftProvider ?? createScopeDriftGeminiProvider(process.env.GEMINI_API_KEY);
   const reviewLinkStore = options.reviewLinkStore ?? createFirestoreRestReviewLinkStore();
+  const accountDeleteStore =
+    options.accountDeleteStore ?? createFirestoreRestAccountDeleteStore();
+  const appCheckEnforced = options.appCheckEnforced ?? isAppCheckEnforced();
 
   // Health check (exposes no secrets or client data)
   app.get('/api/health', (_req, res) => {
@@ -85,6 +101,7 @@ export function createApp(options: CreateAppOptions = {}) {
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
       aiRequiresSignIn: requireSignInForAi,
+      appCheckEnforced,
       globalCapConfigured: globalDailyMaxRequests > 0,
       distributedRateLimiter: Boolean(redisBackend),
     });
@@ -94,6 +111,21 @@ export function createApp(options: CreateAppOptions = {}) {
   // Verifies Firebase Auth ID token (never trusts spoofable UID headers)
   // and never logs client text, prompts, or AI payloads.
   app.post('/api/ai-assist', async (req, res) => {
+    const appCheckResult = await validateOptionalAppCheck({
+      appCheckHeader: req.header('x-firebase-appcheck'),
+      enforced: appCheckEnforced,
+      verifyAppCheck: options.verifyAppCheckToken,
+    });
+    if (!appCheckResult.ok) {
+      res.status(appCheckResult.status).json({
+        ok: false,
+        code: appCheckResult.code,
+        message: appCheckResult.message,
+        nextStep: appCheckResult.nextStep,
+      });
+      return;
+    }
+
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const identity = await resolveRequestIdentity({
       authHeader: req.header('authorization'),
@@ -121,22 +153,51 @@ export function createApp(options: CreateAppOptions = {}) {
       return;
     }
 
-    const result = await handleAiAssistRequest({
-      rawBody: req.body,
-      clientKey: identity.uid ? `uid:${identity.uid}` : identity.clientKey,
-      rateLimiter,
-      provider,
-      globalDailyMaxRequests,
-    });
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClose);
 
-    if (result.headers) {
-      res.set(result.headers);
+    try {
+      const result = await handleAiAssistRequest({
+        rawBody: req.body,
+        clientKey: identity.uid ? `uid:${identity.uid}` : identity.clientKey,
+        rateLimiter,
+        provider,
+        signal: abortController.signal,
+        globalDailyMaxRequests,
+      });
+
+      if (res.writableEnded || res.destroyed) return;
+      if (result.headers) {
+        res.set(result.headers);
+      }
+      res.status(result.status).json(result.body);
+    } finally {
+      res.off('close', onClose);
     }
-    res.status(result.status).json(result.body);
   });
 
   // Consented Scope Drift AI comparison assist endpoint
   app.post('/api/scope-drift-assist', async (req, res) => {
+    const appCheckResult = await validateOptionalAppCheck({
+      appCheckHeader: req.header('x-firebase-appcheck'),
+      enforced: appCheckEnforced,
+      verifyAppCheck: options.verifyAppCheckToken,
+    });
+    if (!appCheckResult.ok) {
+      res.status(appCheckResult.status).json({
+        ok: false,
+        code: appCheckResult.code,
+        message: appCheckResult.message,
+        nextStep: appCheckResult.nextStep,
+      });
+      return;
+    }
+
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
     const identity = await resolveRequestIdentity({
       authHeader: req.header('authorization'),
@@ -164,18 +225,32 @@ export function createApp(options: CreateAppOptions = {}) {
       return;
     }
 
-    const result = await handleScopeDriftAssistRequest({
-      rawBody: req.body,
-      clientKey: identity.uid ? `uid:${identity.uid}` : identity.clientKey,
-      rateLimiter,
-      provider: scopeDriftProvider,
-      globalDailyMaxRequests,
-    });
+    const abortController = new AbortController();
+    const onClose = () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+      }
+    };
+    res.on('close', onClose);
 
-    if (result.headers) {
-      res.set(result.headers);
+    try {
+      const result = await handleScopeDriftAssistRequest({
+        rawBody: req.body,
+        clientKey: identity.uid ? `uid:${identity.uid}` : identity.clientKey,
+        rateLimiter,
+        provider: scopeDriftProvider,
+        signal: abortController.signal,
+        globalDailyMaxRequests,
+      });
+
+      if (res.writableEnded || res.destroyed) return;
+      if (result.headers) {
+        res.set(result.headers);
+      }
+      res.status(result.status).json(result.body);
+    } finally {
+      res.off('close', onClose);
     }
-    res.status(result.status).json(result.body);
   });
 
   // Token-gated public Client Approval Review endpoints (returns zero PII/owner data)
@@ -208,6 +283,18 @@ export function createApp(options: CreateAppOptions = {}) {
     res.status(result.status).json(result.body);
   });
 
+  // Verified server-side recursive account deletion endpoint
+  app.post('/api/account/delete', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const result = await handleAccountDeleteRequest({
+      authHeader: req.header('authorization'),
+      clientIp,
+      store: accountDeleteStore,
+      verifyToken: options.verifyToken,
+    });
+    res.status(result.status).json(result.body);
+  });
+
   // Catch invalid JSON syntax errors and payload size errors cleanly without leaking stack traces
   app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     const errObj = err as { type?: string; status?: number };
@@ -215,7 +302,7 @@ export function createApp(options: CreateAppOptions = {}) {
       res.status(413).json({
         ok: false,
         code: 'PAYLOAD_TOO_LARGE',
-        message: 'Request payload exceeds the 64 KB server size limit.',
+        message: 'Request payload exceeds the 160 KB server size limit.',
         nextStep: 'Shorten the request payload and try again.',
       });
       return;

@@ -10,7 +10,6 @@ import {
 import {
   buildStructuredBrief,
   buildTimelineModel,
-  downloadReadinessReportPdf,
   evaluateProjectReadiness,
   PROJECT_TYPE_LABELS,
   TBC_TEXT,
@@ -18,7 +17,7 @@ import {
   type ApprovalSnapshot,
   type ProjectStatus,
   type ReviewRequestRecord,
-} from '../engine';
+} from '../engine/core';
 import { BrandMark } from './BrandMark';
 
 interface ReadinessReportModalProps {
@@ -93,6 +92,7 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
   const handleDownload = async () => {
     setDownloading(true);
     try {
+      const { downloadReadinessReportPdf } = await import('../engine/pdfExport');
       await downloadReadinessReportPdf({
         title: projectTitle || 'Project Scope Brief',
         analysis,
@@ -214,7 +214,7 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
                 4. Confirmed Deliverables ({brief.deliverables.length})
               </h3>
               {brief.deliverables.length === 0 ? (
-                <p className="text-[#64748B] dark:text-slate-400">{TBC_TEXT}</p>
+                <p className="text-[#475569] dark:text-slate-400">{TBC_TEXT}</p>
               ) : (
                 <ul className="space-y-1 list-disc list-inside">
                   {brief.deliverables.map((item) => (
@@ -228,11 +228,11 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
               <h3 className="font-bold text-[#0B2545] dark:text-white">
                 10 &amp; 11. Timeline &amp; Constraints
               </h3>
-              <p className="font-medium text-[#64748B] dark:text-slate-400">
+              <p className="font-medium text-[#475569] dark:text-slate-400">
                 Milestones ({timelineItems.length || brief.timeline.length}):
               </p>
               {timelineItems.length === 0 && brief.timeline.length === 0 ? (
-                <p className="text-[#64748B] dark:text-slate-400">{TBC_TEXT}</p>
+                <p className="text-[#475569] dark:text-slate-400">{TBC_TEXT}</p>
               ) : (
                 <ul className="space-y-0.5 list-disc list-inside">
                   {timelineItems.length > 0
@@ -244,11 +244,11 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
                     : brief.timeline.map((t) => <li key={t.id}>{t.text}</li>)}
                 </ul>
               )}
-              <p className="font-medium text-[#64748B] dark:text-slate-400 pt-1">
+              <p className="font-medium text-[#475569] dark:text-slate-400 pt-1">
                 Budget &amp; Constraints:
               </p>
               {brief.constraints.length === 0 ? (
-                <p className="text-[#64748B] dark:text-slate-400">{TBC_TEXT}</p>
+                <p className="text-[#475569] dark:text-slate-400">{TBC_TEXT}</p>
               ) : (
                 <ul className="space-y-0.5 list-disc list-inside">
                   {brief.constraints.map((c) => (
@@ -263,7 +263,7 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
                 6 &amp; 13. Responsibilities &amp; Acceptance Criteria
               </h3>
               {brief.responsibilities.length === 0 ? (
-                <p className="text-[#64748B] dark:text-slate-400">Responsibilities: {TBC_TEXT}</p>
+                <p className="text-[#475569] dark:text-slate-400">Responsibilities: {TBC_TEXT}</p>
               ) : (
                 <ul className="space-y-0.5 list-disc list-inside">
                   {brief.responsibilities.map((r) => (
@@ -271,11 +271,11 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
                   ))}
                 </ul>
               )}
-              <p className="font-medium text-[#64748B] dark:text-slate-400 pt-1">
+              <p className="font-medium text-[#475569] dark:text-slate-400 pt-1">
                 Acceptance Criteria:
               </p>
               {brief.acceptanceCriteria.length === 0 ? (
-                <p className="text-[#64748B] dark:text-slate-400">{TBC_TEXT}</p>
+                <p className="text-[#475569] dark:text-slate-400">{TBC_TEXT}</p>
               ) : (
                 <ul className="space-y-0.5 list-disc list-inside">
                   {brief.acceptanceCriteria.map((a) => (
@@ -296,7 +296,7 @@ export const ReadinessReportModal: React.FC<ReadinessReportModalProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#F5F8FD] dark:bg-[#071A33] border border-[#E2E8F0] dark:border-[#1E3A5F] flex items-start gap-2.5 text-[11px] text-[#64748B] dark:text-slate-400">
+          <div className="p-3.5 rounded-xl bg-[#F5F8FD] dark:bg-[#071A33] border border-[#E2E8F0] dark:border-[#1E3A5F] flex items-start gap-2.5 text-[11px] text-[#475569] dark:text-slate-400">
             <FileCheck2 className="w-4 h-4 text-[#2563EB] dark:text-[#22D3EE] shrink-0 mt-0.5" />
             <span>
               Sections 1–16 (including verbatim quote offsets, original request excerpt, and honest scope-record disclaimer) are formatted into a branded multi-page A4 PDF upon download.

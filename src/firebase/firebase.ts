@@ -26,6 +26,51 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const emailAuthProvider = new EmailAuthProvider();
 
+type CachedAppCheckHandle = {
+  instance: import('firebase/app-check').AppCheck;
+  getToken: typeof import('firebase/app-check').getToken;
+};
+
+let appCheckHandlePromise: Promise<CachedAppCheckHandle | null> | null = null;
+
+/**
+ * Optionally acquires a fresh Firebase App Check token when `VITE_FIREBASE_APP_CHECK_SITE_KEY`
+ * is configured. Caches the App Check instance and delegates expiry/refresh to `getToken`.
+ * Returns null when App Check is disabled so local dev keeps working.
+ */
+export async function getOptionalAppCheckToken(): Promise<string | null> {
+  const siteKey = (import.meta as { env?: Record<string, string | undefined> }).env
+    ?.VITE_FIREBASE_APP_CHECK_SITE_KEY;
+  if (!siteKey || !siteKey.trim()) return null;
+
+  if (!appCheckHandlePromise) {
+    appCheckHandlePromise = (async () => {
+      try {
+        const { initializeAppCheck, ReCaptchaV3Provider, getToken } = await import(
+          'firebase/app-check'
+        );
+        const instance = initializeAppCheck(app, {
+          provider: new ReCaptchaV3Provider(siteKey.trim()),
+          isTokenAutoRefreshEnabled: true,
+        });
+        return { instance, getToken };
+      } catch {
+        appCheckHandlePromise = null;
+        return null;
+      }
+    })();
+  }
+
+  try {
+    const handle = await appCheckHandlePromise;
+    if (!handle) return null;
+    const res = await handle.getToken(handle.instance, false);
+    return res.token || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function signInWithGoogle(): Promise<UserCredential> {
   return signInWithPopup(auth, googleProvider);
 }
@@ -97,15 +142,13 @@ export function handleFirestoreError(
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: auth.currentUser?.uid ?? null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+      tenantId: auth.currentUser?.tenantId ?? null,
       providerInfo:
         auth.currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
-          email: provider.email,
         })) || [],
     },
     operationType,

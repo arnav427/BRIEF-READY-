@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "2.0.0",
   "en": [
     { "term": "modern", "reason": "Subjective visual term with no measurable design or technical standard given." },
     { "term": "professional", "reason": "No specific quality criteria, references, or target standard specified." },
@@ -13,9 +13,12 @@
     { "term": "urgent", "reason": "Urgent phrasing without a concrete calendar deadline." },
     { "term": "soon", "reason": "Relative timeframe with no specific target date." },
     { "term": "later", "reason": "Open-ended dependency timing that could block delivery." },
-    { "term": "upcoming", "reason": "Relative timing reference with no concrete calendar date." },
+    { "term": "upcoming", "reason": "Relative timing reference with no concrete calendar date.", "attachedOnly": true },
     { "term": "secure", "reason": "No concrete security standard, authentication flow, or compliance requirement specified." },
     { "term": "flexible", "reason": "Flexibility wording attached to a project constraint without a confirmed boundary.", "attachedOnly": true },
+    { "term": "open to suggestions", "reason": "Open-ended preference without a confirmed decision.", "attachedOnly": true },
+    { "term": "not sure yet", "reason": "Undecided scope, deadline, or budget detail needing confirmation.", "attachedOnly": true },
+    { "term": "will tell you later", "reason": "Deferred project detail with no confirmed commitment.", "attachedOnly": true },
     { "term": "user-friendly", "reason": "No specific usability criteria, user flows, or accessibility target defined." },
     { "term": "affordable", "reason": "Budget expectation is unquantified with no numeric range." },
     { "term": "high quality", "reason": "No objective acceptance criteria or quality benchmark provided." },
@@ -28,7 +31,12 @@
   "hi": [
     { "term": "आधुनिक", "reason": "Subjective design term ('modern') without concrete style references." },
     { "term": "जल्दी", "reason": "Relative timeline ('quickly') with no concrete delivery date." },
-    { "term": "बाद में", "reason": "Open-ended timing ('later') for a client dependency without a date." },
+    { "term": "जल्द से जल्द", "reason": "Urgent relative timeline ('as soon as possible') without a concrete calendar date." },
+    { "term": "बाद में", "reason": "Open-ended timing ('later') for a client dependency or decision without a date." },
+    { "term": "देख लेंगे", "reason": "Deferred/uncertain confirmation ('we will see') without an agreed boundary." },
+    { "term": "लगभग", "reason": "Approximate qualifier ('approximately') without an exact confirmed figure.", "attachedOnly": true },
+    { "term": "कुछ अच्छा", "reason": "Subjective design/quality phrasing ('something good') without references." },
+    { "term": "पसंद आना चाहिए", "reason": "Subjective acceptance phrasing ('should be liked') without measurable sign-off criteria." },
     { "term": "आकर्षक", "reason": "Subjective visual term ('attractive') without concrete examples." },
     { "term": "अच्छा", "reason": "Subjective quality term ('good') without measurable acceptance criteria." },
     { "term": "बढ़िया", "reason": "Subjective quality term ('great') without measurable acceptance criteria." },
@@ -36,5 +44,22 @@
     { "term": "सस्ता", "reason": "Unquantified budget term ('affordable/cheap') without a numeric range." },
     { "term": "प्रोफेशनल", "reason": "No concrete benchmark or visual reference provided ('professional')." },
     { "term": "क्लीन", "reason": "Subjective design term ('clean') without visual examples." }
+  ],
+  "hinglish": [
+    { "term": "jaldi kar dena", "reason": "Hinglish open-ended timeline ('do it quickly') with no exact calendar deadline." },
+    { "term": "jaldi", "reason": "Relative Hinglish timeline ('quickly/soon') with no confirmed target date." },
+    { "term": "baad mein", "reason": "Deferred Hinglish commitment ('later') requiring an explicit date or figure." },
+    { "term": "dekh lenge", "reason": "Deferred Hinglish decision ('we will see later') leaving scope/budget unconfirmed." },
+    { "term": "kuch achha sa", "reason": "Subjective Hinglish aesthetic phrasing ('something nice') without references." },
+    { "term": "kuch achha", "reason": "Subjective Hinglish aesthetic phrasing ('something nice') without visual examples." },
+    { "term": "accha sa", "reason": "Subjective Hinglish style phrasing without concrete design references." },
+    { "term": "badhiya sa", "reason": "Subjective Hinglish quality phrasing without measurable acceptance criteria." },
+    { "term": "pasand aana chahiye", "reason": "Subjective approval expectation ('client should like it') without objective acceptance criteria." },
+    { "term": "zarurat pade", "reason": "Open-ended Hinglish conditional scope ('if needed') creating scope-creep risk." },
+    { "term": "thoda bahut", "reason": "Unquantified Hinglish scope/change wording ('a little bit') without firm boundaries." },
+    { "term": "simple sa", "reason": "Unquantified Hinglish simplicity phrasing without explicit screen or feature limits." },
+    { "term": "modern sa", "reason": "Subjective Hinglish style phrasing without visual references." },
+    { "term": "approx", "reason": "Hedged Hinglish/English estimate without a confirmed final figure.", "attachedOnly": true },
+    { "term": "sasta", "reason": "Unquantified Hinglish budget wording ('affordable/cheap') with no numeric range." }
   ]
 }

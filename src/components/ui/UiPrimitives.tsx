@@ -25,7 +25,7 @@ const BUTTON_VARIANT_CLASS: Record<ButtonVariant, string> = {
   outline:
     'bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-slate-100 border border-[#E2E8F0] dark:border-[#1E3A5F] hover:border-[#2563EB]/60 dark:hover:border-[#3B82F6]/70 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]',
   ghost:
-    'bg-transparent text-[#64748B] dark:text-slate-300 border border-transparent hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]',
+    'bg-transparent text-[#475569] dark:text-slate-300 border border-transparent hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]',
   danger:
     'bg-rose-600 text-white border border-transparent hover:bg-rose-700',
 };
@@ -77,7 +77,7 @@ export const IconButton: React.FC<IconButtonProps> = ({
     type={type}
     aria-label={label}
     title={props.title ?? label}
-    className={`inline-flex items-center justify-center p-2 rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#64748B] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors duration-150 shrink-0 disabled:opacity-50 ${className}`}
+    className={`inline-flex items-center justify-center p-2 rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#475569] dark:text-slate-300 hover:text-[#10243A] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors duration-150 shrink-0 disabled:opacity-50 ${className}`}
     {...props}
   >
     <Icon className="w-4 h-4" aria-hidden="true" />
@@ -130,7 +130,7 @@ const STAT_VALUE_TONE: Record<StatTone, string> = {
 };
 
 const STAT_ICON_TONE: Record<StatTone, string> = {
-  default: 'text-[#64748B] dark:text-slate-400 bg-[#F5F8FD] dark:bg-[#071A33]',
+  default: 'text-[#475569] dark:text-slate-400 bg-[#F5F8FD] dark:bg-[#071A33]',
   brand: 'text-[#2563EB] dark:text-[#22D3EE] bg-[#2563EB]/10 dark:bg-[#22D3EE]/10',
   success: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50',
   warning: 'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50',
@@ -148,7 +148,7 @@ export const StatCard: React.FC<StatCardProps> = ({
   const inner = (
     <>
       <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+        <span className="text-xs font-medium text-[#475569] dark:text-slate-400">
           {label}
         </span>
         {Icon && (
@@ -163,7 +163,7 @@ export const StatCard: React.FC<StatCardProps> = ({
         {value}
       </div>
       {sublabel && (
-        <div className="text-[11px] text-[#64748B] dark:text-slate-400 mt-1 truncate">
+        <div className="text-[11px] text-[#475569] dark:text-slate-400 mt-1 truncate">
           {sublabel}
         </div>
       )}
@@ -222,12 +222,12 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
           </h1>
         </div>
         {subtitle && (
-          <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-300 leading-relaxed max-w-3xl">
+          <p className="text-xs sm:text-sm text-[#475569] dark:text-slate-300 leading-relaxed max-w-3xl">
             {subtitle}
           </p>
         )}
         {meta && meta.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#64748B] dark:text-slate-400 pt-0.5 tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#475569] dark:text-slate-400 pt-0.5 tabular-nums">
             {meta.map((entry, idx) => (
               <React.Fragment key={`${entry}-${idx}`}>
                 {idx > 0 && <span aria-hidden="true">·</span>}
@@ -266,7 +266,7 @@ export const SectionHeader: React.FC<SectionHeaderProps> = ({
         {title}
       </h2>
       {subtitle && (
-        <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">{subtitle}</p>
+        <p className="text-xs text-[#475569] dark:text-slate-400 mt-0.5">{subtitle}</p>
       )}
     </div>
     {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
@@ -304,7 +304,7 @@ const BADGE_TONE_CLASS: Record<BadgeTone, string> = {
   purple:
     'text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/45 border-purple-200 dark:border-purple-800/70',
   neutral:
-    'text-[#64748B] dark:text-slate-300 bg-[#F5F8FD] dark:bg-[#071A33]/80 border-[#E2E8F0] dark:border-[#1E3A5F]',
+    'text-[#475569] dark:text-slate-300 bg-[#F5F8FD] dark:bg-[#071A33]/80 border-[#E2E8F0] dark:border-[#1E3A5F]',
 };
 
 export const Badge: React.FC<BadgeProps> = ({
@@ -364,7 +364,7 @@ export function Tabs<T extends string>({
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-all duration-150 ${
               active
                 ? 'bg-white dark:bg-[#0B2545] text-[#10243A] dark:text-white shadow-xs border border-[#E2E8F0]/80 dark:border-[#1E3A5F]'
-                : 'text-[#64748B] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white border border-transparent'
+                : 'text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-white border border-transparent'
             }`}
           >
             {Icon && <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
@@ -374,7 +374,7 @@ export function Tabs<T extends string>({
                 className={`text-[11px] font-mono tabular-nums ${
                   active
                     ? 'text-[#2563EB] dark:text-[#22D3EE]'
-                    : 'text-[#64748B] dark:text-slate-500'
+                    : 'text-[#475569] dark:text-slate-500'
                 }`}
               >
                 {item.count}
@@ -392,7 +392,7 @@ export function Tabs<T extends string>({
 /* -------------------------------------------------------------------------- */
 
 const BASE_FIELD_CLASS =
-  'w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#10243A] dark:text-slate-100 placeholder:text-[#64748B] dark:placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#071A33] transition-colors';
+  'w-full px-3 py-2 text-xs sm:text-sm rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33] text-[#10243A] dark:text-slate-100 placeholder:text-[#475569] dark:placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#071A33] transition-colors';
 
 export const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({
   className = '',
@@ -454,14 +454,14 @@ export const Modal: React.FC<ModalProps> = ({
               {title}
             </h3>
             {subtitle && (
-              <p className="text-xs text-[#64748B] dark:text-slate-400 mt-0.5">{subtitle}</p>
+              <p className="text-xs text-[#475569] dark:text-slate-400 mt-0.5">{subtitle}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#10243A] dark:text-slate-400 dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors shrink-0"
+            className="p-1.5 rounded-lg text-[#475569] hover:text-[#10243A] dark:text-slate-400 dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -514,13 +514,13 @@ export const ExpandablePanel: React.FC<ExpandablePanelProps> = ({
         )}
         <span>{title}</span>
         {summary && !open && (
-          <span className="font-normal text-[#64748B] dark:text-slate-400 ml-1">
+          <span className="font-normal text-[#475569] dark:text-slate-400 ml-1">
             · {summary}
           </span>
         )}
       </button>
       {open && (
-        <div className="mt-2.5 text-xs text-[#64748B] dark:text-slate-300 leading-relaxed space-y-2">
+        <div className="mt-2.5 text-xs text-[#475569] dark:text-slate-300 leading-relaxed space-y-2">
           {children}
         </div>
       )}
@@ -557,7 +557,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       <h2 className="text-base sm:text-lg font-bold text-[#10243A] dark:text-white">
         {title}
       </h2>
-      <p className="text-xs sm:text-sm text-[#64748B] dark:text-slate-400 leading-relaxed">
+      <p className="text-xs sm:text-sm text-[#475569] dark:text-slate-400 leading-relaxed">
         {description}
       </p>
     </div>

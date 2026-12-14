@@ -19,7 +19,7 @@ import {
   type ProjectDecisionEvent,
   type SavedProject,
   type TimelineEventCategoryFilter,
-} from '../engine';
+} from '../engine/core';
 import { TimelineVisualization } from './TimelineVisualization';
 import {
   Badge,
@@ -43,6 +43,7 @@ interface TimelinePageViewProps {
   onSelectRequirement: (id: string) => void;
   onStartNewAnalysis: () => void;
   onReopenProject: (project: SavedProject) => void;
+  onOpenProjects?: () => void;
   onOpenAnalyseWorkspace: () => void;
 }
 
@@ -79,6 +80,7 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
   onSelectRequirement,
   onStartNewAnalysis,
   onReopenProject,
+  onOpenProjects,
   onOpenAnalyseWorkspace,
 }) => {
   const [filter, setFilter] = useState<TimelineEventCategoryFilter>('all');
@@ -109,11 +111,18 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
         <EmptyState
           icon={History}
           title="No active project history loaded"
-          description="Create a project brief or open a saved project to view the chronological audit trail and scheduled project milestones."
+          description="Create a brief or open a saved project to view the chronological audit trail and scheduled project milestones."
           action={
             <Button variant="primary" size="md" onClick={onStartNewAnalysis}>
-              Create Project Brief
+              Create a brief
             </Button>
+          }
+          secondaryAction={
+            onOpenProjects ? (
+              <Button variant="outline" size="md" onClick={onOpenProjects}>
+                Open a project
+              </Button>
+            ) : undefined
           }
         />
 
@@ -189,7 +198,7 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
         </div>
 
         {filteredEvents.length === 0 ? (
-          <p className="text-xs text-[#64748B] dark:text-slate-400 py-6 text-center">
+          <p className="text-xs text-[#475569] dark:text-slate-400 py-6 text-center">
             No recorded decision events match this filter yet.
           </p>
         ) : (
@@ -236,7 +245,7 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
 
                       {(ev.previousValue || ev.newValue) && (
                         <ExpandablePanel title="View change diff">
-                          <p className="font-mono text-[11px] text-[#64748B] dark:text-slate-300 break-words">
+                          <p className="font-mono text-[11px] text-[#475569] dark:text-slate-300 break-words">
                             {ev.previousValue ? `“${ev.previousValue}” → ` : ''}
                             {ev.newValue ? `“${ev.newValue}”` : ''}
                           </p>
@@ -244,7 +253,7 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
                       )}
                     </div>
 
-                    <div className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums shrink-0">
+                    <div className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums shrink-0">
                       {new Date(ev.timestamp).toLocaleString()}
                     </div>
                   </div>
@@ -257,7 +266,7 @@ export const TimelinePageView: React.FC<TimelinePageViewProps> = ({
 
       {/* SECTION B: Estimated Deadlines & Revision Schedule (strictly separated) */}
       <Card className="space-y-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#64748B] dark:text-slate-300 pb-2.5 border-b border-[#E2E8F0] dark:border-[#1E3A5F]">
+        <div className="flex items-center gap-2 text-xs font-semibold text-[#475569] dark:text-slate-300 pb-2.5 border-b border-[#E2E8F0] dark:border-[#1E3A5F]">
           <Calendar className="w-4 h-4 text-[#06B6D4]" />
           <span>Estimated Deadlines &amp; Revision Milestones (Separated from Audit Log)</span>
         </div>

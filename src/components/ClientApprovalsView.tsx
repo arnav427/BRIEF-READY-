@@ -26,7 +26,7 @@ import {
   type ReviewApprovalStatus,
   type ReviewRequestRecord,
   type SavedProject,
-} from '../engine';
+} from '../engine/core';
 import {
   Badge,
   type BadgeTone,
@@ -407,7 +407,7 @@ export const ClientApprovalsView: React.FC<ClientApprovalsViewProps> = ({
               </label>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-[11px] text-[#64748B] dark:text-slate-400">
+                <span className="text-[11px] text-[#475569] dark:text-slate-400">
                   {CLIENT_APPROVAL_DISCLAIMER}
                 </span>
                 <Button
@@ -430,13 +430,13 @@ export const ClientApprovalsView: React.FC<ClientApprovalsViewProps> = ({
           <h2 className="text-sm font-bold text-[#10243A] dark:text-white">
             Issued Client Review Links ({requests.length})
           </h2>
-          <span className="text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
+          <span className="text-[11px] text-[#475569] dark:text-slate-400 tabular-nums">
             {snapshots.length} immutable snapshot{snapshots.length === 1 ? '' : 's'}
           </span>
         </div>
 
         {requests.length === 0 ? (
-          <p className="text-xs text-[#64748B] dark:text-slate-400 py-6 text-center">
+          <p className="text-xs text-[#475569] dark:text-slate-400 py-6 text-center">
             No client sign-off links have been created for this project yet.
           </p>
         ) : (
@@ -466,7 +466,7 @@ export const ClientApprovalsView: React.FC<ClientApprovalsViewProps> = ({
                           </Badge>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums">
+                      <div className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
                         Issued {new Date(req.createdAt).toLocaleString()} · Expires{' '}
                         {new Date(req.expiresAt).toLocaleDateString()}
                         {snap ? ` · Scope Hash ${snap.scopeHash.slice(0, 12)}` : ''}
@@ -519,7 +519,7 @@ export const ClientApprovalsView: React.FC<ClientApprovalsViewProps> = ({
                         </span>
                       </div>
                       {req.clientFeedback && (
-                        <p className="text-[#64748B] dark:text-slate-300">
+                        <p className="text-[#475569] dark:text-slate-300">
                           Feedback: “{req.clientFeedback}”
                         </p>
                       )}
@@ -559,7 +559,7 @@ export const ClientApprovalsView: React.FC<ClientApprovalsViewProps> = ({
           </>
         }
       >
-        <div className="space-y-3 text-xs text-[#64748B] dark:text-slate-300 leading-relaxed">
+        <div className="space-y-3 text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
           <p>
             A frozen brief snapshot for{' '}
             <strong className="text-[#10243A] dark:text-white">

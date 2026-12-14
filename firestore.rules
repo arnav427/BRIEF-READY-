@@ -61,7 +61,7 @@ service cloud.firestore {
 
     function isValidAnalysisLanguage(val) {
       return val is string && val.size() <= 16 && val in [
-        'en', 'hi', 'ar', 'es', 'fr', 'de', 'bn', 'ta', 'te', 'other'
+        'en', 'hi', 'hinglish', 'mixed', 'ar', 'es', 'fr', 'de', 'bn', 'ta', 'te', 'other'
       ];
     }
 
@@ -119,7 +119,7 @@ service cloud.firestore {
           'updatedAt'
         ])
         && data.uid is string && data.uid == request.auth.uid && data.uid == userId && isValidId(data.uid)
-        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 0 && data.displayName.size() <= 120
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && isValidUiLanguage(data.preferredLanguage)
         && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
@@ -170,9 +170,15 @@ service cloud.firestore {
           'scopeChanges',
           'approvalSnapshots',
           'reviewRequests',
+          'scopeVersions',
+          'changeRequests',
+          'activeApprovedVersion',
+          'conversationThread',
           'manualBriefOverrides',
           'deliverableChecks',
           'aiUsed',
+          'lastAnalysisDurationMs',
+          'manualEstimateMinutes',
           'version',
           'createdAt',
           'updatedAt'
@@ -197,12 +203,78 @@ service cloud.firestore {
         && (!('scopeChanges' in data) || (data.scopeChanges is list && data.scopeChanges.size() <= 80 && (data.scopeChanges.size() == 0 || data.scopeChanges[0] is map)))
         && (!('approvalSnapshots' in data) || (data.approvalSnapshots is list && data.approvalSnapshots.size() <= 25 && (data.approvalSnapshots.size() == 0 || data.approvalSnapshots[0] is map)))
         && (!('reviewRequests' in data) || (data.reviewRequests is list && data.reviewRequests.size() <= 25 && (data.reviewRequests.size() == 0 || data.reviewRequests[0] is map)))
+        && (!('scopeVersions' in data) || (data.scopeVersions is list && data.scopeVersions.size() <= 25 && (data.scopeVersions.size() == 0 || data.scopeVersions[0] is map)))
+        && (!('changeRequests' in data) || (data.changeRequests is list && data.changeRequests.size() <= 40 && (data.changeRequests.size() == 0 || data.changeRequests[0] is map)))
+        && (!('activeApprovedVersion' in data) || data.activeApprovedVersion == null || (data.activeApprovedVersion is string && data.activeApprovedVersion.size() <= 32))
+        && (!('conversationThread' in data) || data.conversationThread == null || (data.conversationThread is map && data.conversationThread.keys().size() <= 15))
         && data.manualBriefOverrides is map && data.manualBriefOverrides.keys().size() <= 15
         && data.deliverableChecks is map && data.deliverableChecks.keys().size() <= 120
         && data.aiUsed is bool
+        && (!('lastAnalysisDurationMs' in data) || data.lastAnalysisDurationMs == null || (data.lastAnalysisDurationMs is number && data.lastAnalysisDurationMs >= 0 && data.lastAnalysisDurationMs <= 600000))
+        && (!('manualEstimateMinutes' in data) || data.manualEstimateMinutes == null || (data.manualEstimateMinutes is number && data.manualEstimateMinutes >= 0 && data.manualEstimateMinutes <= 100000))
         && data.version is number && data.version >= 1 && data.version <= 10000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidScopeVersionDoc(data, projectId, versionId) {
+      return data.keys().hasAll([
+          'id',
+          'projectId',
+          'ownerUid',
+          'version',
+          'approvalStatus',
+          'approvedBy',
+          'approvedAt',
+          'scopeHash',
+          'immutable'
+        ])
+        && data.id is string && data.id == versionId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 24
+        && data.approvalStatus == 'approved'
+        && data.immutable == true;
+    }
+
+    function isValidChangeRequestDoc(data, projectId, crId) {
+      return data.keys().hasAll([
+          'id',
+          'projectId',
+          'ownerUid',
+          'baseVersionId',
+          'baseVersion',
+          'targetProposedVersion',
+          'title',
+          'status'
+        ])
+        && data.id is string && data.id == crId && isValidId(data.id)
+        && data.projectId is string && data.projectId == projectId && isValidId(data.projectId)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.status is string && data.status in [
+          'draft',
+          'pending_client_approval',
+          'approved',
+          'rejected',
+          'withdrawn'
+        ];
+    }
+
+    function isValidConversationDoc(data, projectId, threadId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'messages',
+          'decisions',
+          'conflicts'
+        ])
+        && data.id is string && data.id == threadId && isValidId(data.id)
+        && (!('projectId' in data) || data.projectId == null || data.projectId == projectId)
+        && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
+        && data.messages is list && data.messages.size() <= 150
+        && data.decisions is list && data.decisions.size() <= 200
+        && data.conflicts is list && data.conflicts.size() <= 50;
     }
 
     function isValidAuditEvent(data, projectId) {
@@ -367,9 +439,15 @@ service cloud.firestore {
               'scopeChanges',
               'approvalSnapshots',
               'reviewRequests',
+              'scopeVersions',
+              'changeRequests',
+              'activeApprovedVersion',
+              'conversationThread',
               'manualBriefOverrides',
               'deliverableChecks',
               'aiUsed',
+              'lastAnalysisDurationMs',
+              'manualEstimateMinutes',
               'version',
               'updatedAt'
             ])
@@ -409,6 +487,115 @@ service cloud.firestore {
         allow delete: if isSignedIn()
           && isValidId(projectId)
           && isValidId(eventId)
+          && existing().ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+      }
+
+      // ---------------------------------------------------------------------
+      // Subcollection: /projects/{projectId}/conversations/{threadId}
+      // ---------------------------------------------------------------------
+      match /conversations/{threadId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(threadId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow create, update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(threadId)
+          && isValidConversationDoc(incoming(), projectId, threadId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow delete: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(threadId)
+          && existing().ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+      }
+
+      // ---------------------------------------------------------------------
+      // Subcollection: /projects/{projectId}/scopeVersions/{versionId} (IMMUTABLE)
+      // ---------------------------------------------------------------------
+      match /scopeVersions/{versionId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && isValidScopeVersionDoc(incoming(), projectId, versionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow update: if false;
+
+        allow delete: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(versionId)
+          && existing().ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+      }
+
+      // ---------------------------------------------------------------------
+      // Subcollection: /projects/{projectId}/changeRequests/{crId}
+      // ---------------------------------------------------------------------
+      match /changeRequests/{crId} {
+        allow get: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(crId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow list: if isSignedIn()
+          && isValidId(projectId)
+          && resource.data.ownerUid == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(crId)
+          && isValidChangeRequestDoc(incoming(), projectId, crId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isValidId(projectId)
+          && isValidId(crId)
+          && existing().ownerUid == request.auth.uid
+          && existing().status in ['draft', 'pending_client_approval']
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().projectId == existing().projectId
+          && incoming().id == existing().id
+          && isValidChangeRequestDoc(incoming(), projectId, crId)
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;
+
+        allow delete: if isSignedIn()
+          && isValidId(projectId)
+          && isValidId(crId)
           && existing().ownerUid == request.auth.uid
           && exists(/databases/$(database)/documents/projects/$(projectId))
           && get(/databases/$(database)/documents/projects/$(projectId)).data.ownerUid == request.auth.uid;

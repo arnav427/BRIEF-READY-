@@ -617,6 +617,7 @@ export function generateOfficialReply(input: OfficialReplyInput): OfficialReplyO
     ? analysis.requirements.filter(
         (r) =>
           !r.dismissed &&
+          r.polarity !== 'exclude' &&
           r.classification === 'confirmed' &&
           (r.verification === 'verified' || r.userApproved) &&
           (confirmedSelectionSet ? confirmedSelectionSet.has(r.id) : true)

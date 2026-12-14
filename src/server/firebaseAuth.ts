@@ -41,7 +41,10 @@ async function fetchGooglePublicCerts(nowMs = Date.now()): Promise<Record<string
   if (cachedCerts && cachedCerts.expiresAtMs > nowMs) {
     return cachedCerts.certs;
   }
-  const res = await fetch(GOOGLE_CERT_URL, { method: 'GET' });
+  const res = await fetch(GOOGLE_CERT_URL, {
+    method: 'GET',
+    signal: AbortSignal.timeout(5000),
+  });
   if (!res.ok) {
     if (cachedCerts) return cachedCerts.certs;
     throw new Error(`CERT_FETCH_FAILED_${res.status}`);

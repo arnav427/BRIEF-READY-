@@ -1,12 +1,18 @@
 import React from 'react';
-import { BookOpen, CheckCircle2, FileCheck2, Lock, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, Compass, FileCheck2, Lock, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { TrustSelfTestPanel } from './TrustSelfTestPanel';
 
 interface HelpDocsModalProps {
   open: boolean;
   onClose: () => void;
+  onExploreBriefReady?: () => void;
 }
 
-export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) => {
+export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({
+  open,
+  onClose,
+  onExploreBriefReady,
+}) => {
   if (!open) return null;
 
   return (
@@ -29,7 +35,7 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               >
                 BriefReady Documentation &amp; Verification Guide
               </h2>
-              <p className="text-xs text-[#64748B] dark:text-slate-400">
+              <p className="text-xs text-[#475569] dark:text-slate-400">
                 How deterministic verification, Clarity Score, and privacy modes work.
               </p>
             </div>
@@ -51,7 +57,7 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               <FileCheck2 className="w-4 h-4 text-[#2563EB] dark:text-[#3B82F6]" />
               <span>1. Evidence-Verified Requirement Classifications</span>
             </h3>
-            <ul className="space-y-1.5 pl-6 list-disc text-[#64748B] dark:text-slate-300">
+            <ul className="space-y-1.5 pl-6 list-disc text-[#475569] dark:text-slate-300">
               <li>
                 <strong className="text-emerald-700 dark:text-emerald-400">Confirmed:</strong>{' '}
                 Explicitly stated in the client request and verified against exact UTF-16 source offsets, or explicitly approved by you.
@@ -80,7 +86,7 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               <CheckCircle2 className="w-4 h-4 text-[#06B6D4]" />
               <span>2. Transparent Clarity Score Formula</span>
             </h3>
-            <p className="text-[#64748B] dark:text-slate-300">
+            <p className="text-[#475569] dark:text-slate-300">
               Clarity Score is computed from applicable checklist decisions for the selected project type (excluding any decisions you mark as Not Applicable). A decision counts as settled only when backed by verified evidence with no open question, or an explicitly approved answer.
             </p>
           </section>
@@ -90,7 +96,7 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               <Lock className="w-4 h-4 text-[#2563EB] dark:text-[#22D3EE]" />
               <span>3. Temporary Analysis vs. Saved Project Mode</span>
             </h3>
-            <p className="text-[#64748B] dark:text-slate-300">
+            <p className="text-[#475569] dark:text-slate-300">
               By default, BriefReady runs deterministic rules locally in your browser with zero network requests and zero automatic storage. Cloud Firestore persistence occurs only after sign-in and your explicit Save confirmation.
             </p>
           </section>
@@ -100,12 +106,12 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               <Sparkles className="w-4 h-4 text-[#2563EB] dark:text-[#3B82F6]" />
               <span>4. Optional AI Assist, Language Limits &amp; Client Export</span>
             </h3>
-            <p className="text-[#64748B] dark:text-slate-300">
+            <p className="text-[#475569] dark:text-slate-300">
               Optional Gemini AI assistance is off by default, requires sign-in and explicit confirmation on each run, and checks every claim deterministically against the immutable request. You can export verified briefs as PDF, Markdown, or text, and draft channel-ready messages for Email, Messages, or WhatsApp.
             </p>
-            <p className="text-[#64748B] dark:text-slate-300">
+            <p className="text-[#475569] dark:text-slate-300">
               <strong className="text-[#10243A] dark:text-white">Language &amp; rule coverage:</strong>{' '}
-              Rule coverage is strongest for website-style requests and English; Hindi is basic; other languages need AI assist.
+              Deterministic scope and ambiguity rules cover English, Hindi (Devanagari), Hinglish (Romanized Hindi), and Mixed code-switched requests with grapheme-safe quote verification. Arabic and other scripts retain verbatim original quotes with optional AI assist. Conversation Intelligence tracks multi-message evolution, and immutable Scope Versions preserve v1.0 / v1.1 baselines across Change Requests.
             </p>
           </section>
 
@@ -114,7 +120,7 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               <ShieldCheck className="w-4 h-4 text-[#06B6D4]" />
               <span>5. Power-User Keyboard Shortcuts</span>
             </h3>
-            <div className="text-[#64748B] dark:text-slate-300 space-y-1">
+            <div className="text-[#475569] dark:text-slate-300 space-y-1">
               <p>
                 Press <kbd className="px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#1E3A5F] font-mono text-[11px]">?</kbd> or{' '}
                 <kbd className="px-1.5 py-0.5 rounded border border-[#E2E8F0] dark:border-[#1E3A5F] font-mono text-[11px]">⌘/</kbd>{' '}
@@ -126,9 +132,28 @@ export const HelpDocsModal: React.FC<HelpDocsModalProps> = ({ open, onClose }) =
               </p>
             </div>
           </section>
+
+          <section className="space-y-2 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F]">
+            <TrustSelfTestPanel compact />
+          </section>
         </div>
 
-        <div className="px-6 py-3.5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex justify-end">
+        <div className="px-6 py-3.5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-wrap items-center justify-between gap-2">
+          {onExploreBriefReady ? (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onExploreBriefReady();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#1D4ED8] dark:text-[#38BDF8] hover:bg-[#EFF6FF] dark:hover:bg-[#13325C] transition-colors"
+            >
+              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Explore BriefReady</span>
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={onClose}

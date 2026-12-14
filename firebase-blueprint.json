@@ -6,7 +6,7 @@
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 0, "maxLength": 120 },
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "preferredLanguage": { "type": "string", "enum": ["en", "hi", "ar"], "maxLength": 10 },
         "timezone": { "type": "string", "maxLength": 80 },
@@ -52,6 +52,10 @@
         "scopeChanges": { "type": "array" },
         "approvalSnapshots": { "type": "array" },
         "reviewRequests": { "type": "array" },
+        "scopeVersions": { "type": "array" },
+        "changeRequests": { "type": "array" },
+        "activeApprovedVersion": { "type": "string", "maxLength": 32 },
+        "conversationThread": { "type": "object" },
         "manualBriefOverrides": { "type": "object" },
         "deliverableChecks": { "type": "object" },
         "aiUsed": { "type": "boolean" },
@@ -79,6 +83,56 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ConversationThread": {
+      "title": "ConversationThread",
+      "description": "Chronological multi-message client/team conversation thread with per-message evidence quotes and conflict resolution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "messages": { "type": "array" },
+        "decisions": { "type": "array" },
+        "conflicts": { "type": "array" },
+        "openQuestions": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "messages", "decisions", "conflicts"]
+    },
+    "ScopeVersion": {
+      "title": "ScopeVersion",
+      "description": "Immutable approved scope baseline version (e.g. 1.0, 1.1, 2.0) locked with a SHA-256 scopeHash.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "version": { "type": "string", "maxLength": 24 },
+        "approvalStatus": { "type": "string", "enum": ["approved"] },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "scopeHash": { "type": "string" },
+        "immutable": { "type": "boolean" }
+      },
+      "required": ["id", "projectId", "ownerUid", "version", "approvalStatus", "approvedBy", "approvedAt", "scopeHash", "immutable"]
+    },
+    "ChangeRequest": {
+      "title": "ChangeRequest",
+      "description": "Formal change request linked to a base immutable ScopeVersion and 7-dimension qualitative impact assessment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "baseVersionId": { "type": "string", "maxLength": 128 },
+        "baseVersion": { "type": "string", "maxLength": 24 },
+        "targetProposedVersion": { "type": "string", "maxLength": 24 },
+        "title": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["draft", "pending_client_approval", "approved", "rejected", "withdrawn"] }
+      },
+      "required": ["id", "projectId", "ownerUid", "baseVersionId", "baseVersion", "targetProposedVersion", "title", "status"]
     },
     "AuditEvent": {
       "title": "AuditEvent",
@@ -134,6 +188,18 @@
     "/projects/{projectId}/history/{eventId}": {
       "schema": { "$ref": "#/entities/AuditEvent" },
       "description": "Immutable requirement and brief decision/audit log scoped to parent project owner."
+    },
+    "/projects/{projectId}/conversations/{threadId}": {
+      "schema": { "$ref": "#/entities/ConversationThread" },
+      "description": "Chronological multi-message conversation threads scoped strictly to verified project owner."
+    },
+    "/projects/{projectId}/scopeVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/ScopeVersion" },
+      "description": "Immutable approved scope baselines (v1.0, v1.1, v2.0) with update permanently forbidden."
+    },
+    "/projects/{projectId}/changeRequests/{crId}": {
+      "schema": { "$ref": "#/entities/ChangeRequest" },
+      "description": "Formal change requests locked against mutation after approval or rejection."
     },
     "/reviewLinks/{tokenHash}": {
       "schema": { "$ref": "#/entities/ReviewLink" },
