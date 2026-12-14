@@ -39,8 +39,8 @@ BriefReady solves this with a **local-first, evidence-backed workflow**:
 
 ## 3. Live Deployment URLs
 
-- **Development App URL:** `https://ais-dev-kmygrrlt55bimzn3pjoxjw-969594745775.asia-southeast1.run.app`
-- **Shared App URL:** `https://ais-pre-kmygrrlt55bimzn3pjoxjw-969594745775.asia-southeast1.run.app`
+- **Development App URL:** https://briefready-4210-216810770891.asia-southeast1.run.app/
+- **Shared App URL:** https://briefready-4210-216810770891.asia-southeast1.run.app/
 
 ---
 
