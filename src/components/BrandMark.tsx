@@ -25,6 +25,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
 
 interface BrandLockupProps {
   showTagline?: boolean;
+  wrapTagline?: boolean;
   tone?: 'light' | 'dark' | 'auto';
   iconSizeClass?: string;
   titleClassName?: string;
@@ -34,6 +35,7 @@ interface BrandLockupProps {
 
 export const BrandLockup: React.FC<BrandLockupProps> = ({
   showTagline = false,
+  wrapTagline = false,
   tone = 'auto',
   iconSizeClass = 'w-8 h-8',
   titleClassName = 'text-[15px] font-bold tracking-tight',
@@ -55,14 +57,16 @@ export const BrandLockup: React.FC<BrandLockupProps> = ({
         : 'text-[#2563EB] dark:text-[#38BDF8]';
 
   return (
-    <div className={`flex items-center gap-2.5 min-w-0 ${className}`}>
-      <BrandMark className={iconSizeClass} />
+    <div className={`flex ${wrapTagline ? 'items-start' : 'items-center'} gap-2.5 min-w-0 ${className}`}>
+      <BrandMark className={`${iconSizeClass} ${wrapTagline ? 'mt-0.5' : ''}`} />
       <div className="min-w-0 leading-tight">
         <div className={`truncate whitespace-nowrap ${titleColor} ${titleClassName}`}>
           {BRAND_NAME}
         </div>
         {showTagline && (
-          <div className={`truncate whitespace-nowrap mt-0.5 ${taglineColor} ${taglineClassName}`}>
+          <div
+            className={`${wrapTagline ? 'leading-[1.3]' : 'truncate whitespace-nowrap'} mt-0.5 ${taglineColor} ${taglineClassName}`}
+          >
             {BRAND_TAGLINE}
           </div>
         )}

@@ -4,14 +4,20 @@ import {
   Archive,
   CheckCircle2,
   Clock,
+  Code2,
   Copy,
   Download,
   Edit2,
   FileEdit,
+  FileText,
   FolderKanban,
   FolderOpen,
+  Megaphone,
+  Monitor,
+  Palette,
   Plus,
   Search,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -20,6 +26,7 @@ import {
   PROJECT_TYPE_LABELS,
   type PortableProjectData,
   type ProjectStatus,
+  type ProjectType,
   type SavedProject,
 } from '../engine/core';
 import type { Dictionary } from '../i18n';
@@ -33,6 +40,7 @@ import {
   type BadgeTone,
   Button,
   Card,
+  ClarityRing,
   EmptyState,
   IconButton,
   Input,
@@ -75,6 +83,27 @@ const STATUS_META: Record<
   scope_confirmed: { tone: 'success', icon: CheckCircle2 },
   archived: { tone: 'neutral', icon: Archive },
 };
+
+function getProjectTypeIcon(type: ProjectType): {
+  icon: React.ComponentType<{ className?: string }>;
+  containerClass: string;
+} {
+  switch (type) {
+    case 'website':
+      return { icon: Monitor, containerClass: 'bg-[#EFF6FF] dark:bg-[#13325C] text-[#2563EB] dark:text-[#60A5FA]' };
+    case 'mobile_app':
+      return { icon: Smartphone, containerClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300' };
+    case 'digital_marketing':
+      return { icon: Megaphone, containerClass: 'bg-fuchsia-50 dark:bg-fuchsia-950/60 text-fuchsia-600 dark:text-fuchsia-300' };
+    case 'design_branding':
+    case 'video_content':
+      return { icon: Palette, containerClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-300' };
+    case 'software':
+      return { icon: Code2, containerClass: 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300' };
+    default:
+      return { icon: FileText, containerClass: 'bg-slate-100 dark:bg-[#13325C] text-[#475569] dark:text-slate-300' };
+  }
+}
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   dict,
@@ -307,6 +336,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 {filtered.map((project) => {
                   const statusMeta = STATUS_META[project.status];
                   const StatusIcon = statusMeta.icon;
+                  const typeVisual = getProjectTypeIcon(project.projectType);
+                  const TypeIcon = typeVisual.icon;
                   const blockersCount = project.questions.filter(
                     (q) => q.status === 'open' && q.priority === 'blocker'
                   ).length;
@@ -314,86 +345,91 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   return (
                     <div
                       key={project.id}
-                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]/45 transition-colors"
+                      className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]/45 transition-colors"
                     >
-                      <div className="space-y-1.5 min-w-0 flex-1">
-                        {renamingId === project.id ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Input
-                              type="text"
-                              value={renameDraft}
-                              onChange={(e) => setRenameDraft(e.target.value)}
-                              maxLength={160}
-                              className="max-w-sm py-1.5"
-                            />
-                            <Button
-                              variant="primary"
-                              size="xs"
-                              onClick={async () => {
-                                if (renameDraft.trim()) {
-                                  setBusyId(project.id);
-                                  try {
-                                    await onRenameOrStatus(
-                                      project.id,
-                                      renameDraft.trim(),
-                                      project.status
-                                    );
-                                  } finally {
-                                    setBusyId(null);
-                                  }
-                                }
-                                setRenamingId(null);
-                              }}
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => setRenamingId(null)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onReopenProject(project)}
-                              className="text-sm font-bold text-[#10243A] dark:text-white hover:text-[#2563EB] dark:hover:text-[#38BDF8] text-left truncate max-w-full"
-                            >
-                              {project.title}
-                            </button>
-                            <Badge tone={statusMeta.tone} icon={StatusIcon}>
-                              {STATUS_LABELS[project.status]}
-                            </Badge>
-                          </div>
-                        )}
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <span
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${typeVisual.containerClass}`}
+                        >
+                          <TypeIcon className="w-4 h-4" aria-hidden="true" />
+                        </span>
 
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#475569] dark:text-slate-400 tabular-nums">
-                          <span>{PROJECT_TYPE_LABELS[project.projectType]}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            Clarity:{' '}
-                            <strong className="text-[#10243A] dark:text-slate-200 font-semibold">
-                              {project.clarityScore !== null ? `${project.clarityScore}%` : 'N/A'}
-                            </strong>
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {blockersCount} blocker{blockersCount === 1 ? '' : 's'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>Updated {new Date(project.updatedAt).toLocaleDateString()}</span>
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          {renamingId === project.id ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                maxLength={160}
+                                className="max-w-sm py-1.5"
+                              />
+                              <Button
+                                variant="primary"
+                                size="xs"
+                                onClick={async () => {
+                                  if (renameDraft.trim()) {
+                                    setBusyId(project.id);
+                                    try {
+                                      await onRenameOrStatus(
+                                        project.id,
+                                        renameDraft.trim(),
+                                        project.status
+                                      );
+                                    } finally {
+                                      setBusyId(null);
+                                    }
+                                  }
+                                  setRenamingId(null);
+                                }}
+                              >
+                                Save
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => setRenamingId(null)}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onReopenProject(project)}
+                                className="text-sm font-bold text-[#10213D] dark:text-white hover:text-[#2563EB] dark:hover:text-[#60A5FA] text-left truncate max-w-full cursor-pointer"
+                              >
+                                {project.title}
+                              </button>
+                              <Badge tone={statusMeta.tone} icon={StatusIcon}>
+                                {STATUS_LABELS[project.status]}
+                              </Badge>
+                            </div>
+                          )}
+
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#475569] dark:text-slate-300 tabular-nums">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F1F5F9] dark:bg-[#13325C] text-[11px] font-medium text-[#475569] dark:text-slate-200">
+                              {PROJECT_TYPE_LABELS[project.projectType]}
+                            </span>
+                            <span>
+                              {blockersCount} blocker{blockersCount === 1 ? '' : 's'}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>Updated {new Date(project.updatedAt).toLocaleDateString()}</span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <ClarityRing score={project.clarityScore} size={40} strokeWidth={3.5} />
+
                         <Button
                           variant="outline"
                           size="xs"
                           leadingIcon={FolderOpen}
                           onClick={() => onReopenProject(project)}
+                          className="text-[#2563EB] dark:text-[#60A5FA] border-[#CBD5E1] dark:border-[#1E3A5F] hover:bg-[#EFF6FF] dark:hover:bg-[#13325C]"
                         >
                           Open
                         </Button>

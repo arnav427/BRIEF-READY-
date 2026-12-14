@@ -6,6 +6,7 @@ interface FirebaseAppletConfig {
   projectId: string;
   apiKey: string;
   firestoreDatabaseId?: string;
+  storageBucket?: string;
 }
 
 function loadFirebaseConfig(): FirebaseAppletConfig | null {
@@ -26,6 +27,7 @@ export interface AccountCascadeSummary {
   projectsDeleted: number;
   subdocsDeleted: number;
   reviewLinksDeleted: number;
+  storageFilesDeleted?: number;
   profileDeleted: boolean;
   authUserDeleted: boolean;
 }
@@ -41,6 +43,7 @@ export interface AccountDeleteStore {
     uid: string;
     idToken: string;
   }): Promise<number>;
+  deleteUserStorageAvatars?(params: { uid: string; idToken: string }): Promise<number>;
   deleteUserProfileDoc(params: { uid: string; idToken: string }): Promise<boolean>;
   deleteAuthAccount(params: {
     idToken: string;
@@ -219,6 +222,30 @@ export function createFirestoreRestAccountDeleteStore(): AccountDeleteStore {
       return subdocsDeleted;
     },
 
+    async deleteUserStorageAvatars({ uid, idToken }) {
+      if (!config?.storageBucket) return 0;
+      const bucket = encodeURIComponent(config.storageBucket);
+      let deleted = 0;
+      for (const ext of ['jpg', 'png', 'webp'] as const) {
+        const objectPath = encodeURIComponent(`users/${uid}/profile_avatar.${ext}`);
+        const url = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${objectPath}`;
+        try {
+          const res = await fetch(url, {
+            method: 'DELETE',
+            headers: { Authorization: `Firebase ${idToken}` },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (res.ok || res.status === 204) {
+            deleted += 1;
+          }
+          // 404 (not found) or 403/412 (Storage bucket not provisioned) are safely ignored
+        } catch {
+          // Best-effort cleanup: never block account deletion if Storage is unavailable
+        }
+      }
+      return deleted;
+    },
+
     async deleteUserProfileDoc({ uid, idToken }) {
       const base = getBasePaths();
       if (!base) return false;
@@ -345,9 +372,30 @@ export async function handleAccountDeleteRequest(params: {
       if (batch.length < 200) break;
     }
 
+    let storageFilesDeleted: number | undefined;
+    if (store.deleteUserStorageAvatars) {
+      try {
+        storageFilesDeleted = await store.deleteUserStorageAvatars({
+          uid: identity.uid,
+          idToken,
+        });
+      } catch {
+        storageFilesDeleted = 0;
+      }
+    }
+
     const profileDeleted = await store.deleteUserProfileDoc({
       uid: identity.uid,
       idToken,
+    });
+
+    const buildCascadeSummary = (authUserDeleted: boolean): AccountCascadeSummary => ({
+      projectsDeleted,
+      subdocsDeleted,
+      reviewLinksDeleted,
+      ...(typeof storageFilesDeleted === 'number' ? { storageFilesDeleted } : {}),
+      profileDeleted,
+      authUserDeleted,
     });
 
     const authDelete = await store.deleteAuthAccount({ idToken });
@@ -358,13 +406,7 @@ export async function handleAccountDeleteRequest(params: {
           ok: false,
           code: authDelete.code,
           message: authDelete.message,
-          cascade: {
-            projectsDeleted,
-            subdocsDeleted,
-            reviewLinksDeleted,
-            profileDeleted,
-            authUserDeleted: false,
-          } satisfies AccountCascadeSummary,
+          cascade: buildCascadeSummary(false),
         },
       };
     }
@@ -373,13 +415,7 @@ export async function handleAccountDeleteRequest(params: {
       status: 200,
       body: {
         ok: true,
-        cascade: {
-          projectsDeleted,
-          subdocsDeleted,
-          reviewLinksDeleted,
-          profileDeleted,
-          authUserDeleted: true,
-        } satisfies AccountCascadeSummary,
+        cascade: buildCascadeSummary(true),
       },
     };
   } catch {

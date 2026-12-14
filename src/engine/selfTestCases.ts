@@ -1,6 +1,6 @@
-import { detectRequestLanguage } from './language';
-import { runScopeGapRadar, sortQuestionsByPriority } from './radar';
-import { runRuleBasedAnalysis } from './rules';
+import { detectRequestLanguage } from './language.ts';
+import { runScopeGapRadar, sortQuestionsByPriority } from './radar.ts';
+import { runRuleBasedAnalysis } from './rules.ts';
 import type {
   AnalysisLanguage,
   Category,
@@ -10,7 +10,7 @@ import type {
   ProjectType,
   Question,
   Requirement,
-} from './types';
+} from './types.ts';
 
 export interface SelfTestExpectation {
   label: string;

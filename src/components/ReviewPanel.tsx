@@ -794,7 +794,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
     >
       {/* Modern Horizontal Tab Header */}
       <div className="px-4 pt-2.5 pb-0 border-b border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD]/70 dark:bg-[#071A33]/50 flex flex-wrap items-center justify-between gap-2">
-        <div role="tablist" className="flex items-center gap-1 overflow-x-auto">
+        <div role="tablist" className="flex flex-wrap items-center gap-x-1 gap-y-0.5">
           {tabItems.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -805,7 +805,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                 aria-selected={active}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative inline-flex items-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'text-[#2563EB] dark:text-[#22D3EE]'
                     : 'text-[#475569] dark:text-slate-400 hover:text-[#10243A] dark:hover:text-slate-100'

@@ -33,15 +33,29 @@ type CachedAppCheckHandle = {
 
 let appCheckHandlePromise: Promise<CachedAppCheckHandle | null> | null = null;
 
+const PLACEHOLDER_APP_CHECK_KEY_REGEX = /^(?:MY_|YOUR_|REPLACE_|CHANGE_ME|<.+>)/i;
+
+export function isValidAppCheckSiteKey(rawKey: string | undefined): boolean {
+  if (!rawKey) return false;
+  const trimmed = rawKey.trim();
+  if (trimmed.length < 10) return false;
+  if (PLACEHOLDER_APP_CHECK_KEY_REGEX.test(trimmed)) return false;
+  return true;
+}
+
 /**
  * Optionally acquires a fresh Firebase App Check token when `VITE_FIREBASE_APP_CHECK_SITE_KEY`
- * is configured. Caches the App Check instance and delegates expiry/refresh to `getToken`.
+ * is validly configured. Caches the App Check instance, delegates expiry/refresh to `getToken`,
+ * and retries once with forceRefresh if the cached token is empty or fails.
  * Returns null when App Check is disabled so local dev keeps working.
  */
-export async function getOptionalAppCheckToken(): Promise<string | null> {
+export async function getOptionalAppCheckToken(options?: {
+  forceRefresh?: boolean;
+}): Promise<string | null> {
   const siteKey = (import.meta as { env?: Record<string, string | undefined> }).env
     ?.VITE_FIREBASE_APP_CHECK_SITE_KEY;
-  if (!siteKey || !siteKey.trim()) return null;
+  if (!isValidAppCheckSiteKey(siteKey)) return null;
+  const trimmedKey = siteKey!.trim();
 
   if (!appCheckHandlePromise) {
     appCheckHandlePromise = (async () => {
@@ -50,7 +64,7 @@ export async function getOptionalAppCheckToken(): Promise<string | null> {
           'firebase/app-check'
         );
         const instance = initializeAppCheck(app, {
-          provider: new ReCaptchaV3Provider(siteKey.trim()),
+          provider: new ReCaptchaV3Provider(trimmedKey),
           isTokenAutoRefreshEnabled: true,
         });
         return { instance, getToken };
@@ -61,14 +75,26 @@ export async function getOptionalAppCheckToken(): Promise<string | null> {
     })();
   }
 
+  const handle = await appCheckHandlePromise;
+  if (!handle) return null;
+
   try {
-    const handle = await appCheckHandlePromise;
-    if (!handle) return null;
-    const res = await handle.getToken(handle.instance, false);
-    return res.token || null;
+    const res = await handle.getToken(handle.instance, Boolean(options?.forceRefresh));
+    if (res.token) return res.token;
   } catch {
-    return null;
+    // Fall through to one forced refresh attempt below
   }
+
+  if (!options?.forceRefresh) {
+    try {
+      const refreshed = await handle.getToken(handle.instance, true);
+      return refreshed.token || null;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 export async function signInWithGoogle(): Promise<UserCredential> {

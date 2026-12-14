@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
-import { AI_CONFIG } from '../config/ai.ts';
+import { AI_CONFIG, getServerGeminiModel } from '../config/ai.ts';
 import {
   validateAndVerifyScopeDriftAiResponse,
   type VerifiedScopeDriftAiOutput,
@@ -99,7 +99,11 @@ Rules:
 4. If the new client message is unrelated chatter or gibberish with no project scope changes, return {"changes": []}.
 5. Never claim a change is approved — your output is advisory only.`;
 
-export function createScopeDriftGeminiProvider(apiKey: string | undefined): ScopeDriftAiProvider {
+export function createScopeDriftGeminiProvider(
+  apiKey: string | undefined,
+  modelOverride?: string
+): ScopeDriftAiProvider {
+  const resolvedModel = getServerGeminiModel(modelOverride);
   return {
     async compareScope({ baselineListText, newMessage, timeoutMs, signal }) {
       if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -139,7 +143,7 @@ export function createScopeDriftGeminiProvider(apiKey: string | undefined): Scop
 
       try {
         const callPromise = ai.models.generateContent({
-          model: AI_CONFIG.model,
+          model: resolvedModel,
           contents: prompt,
           config: {
             abortSignal: controller.signal,

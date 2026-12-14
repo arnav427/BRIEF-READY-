@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { z } from 'zod';
-import { AI_CONFIG } from '../config/ai.ts';
+import { AI_CONFIG, getServerGeminiModel } from '../config/ai.ts';
 import { validateAndVerifyAiResponse, type VerifiedAiOutput } from '../engine/aiSchema.ts';
 import type { AnalysisLanguage, ProjectType } from '../engine/types.ts';
 import {
@@ -124,7 +124,11 @@ const LANGUAGE_NAMES: Record<string, string> = {
   other: 'the source language',
 };
 
-export function createGeminiProvider(apiKey: string | undefined): AiProvider {
+export function createGeminiProvider(
+  apiKey: string | undefined,
+  modelOverride?: string
+): AiProvider {
+  const resolvedModel = getServerGeminiModel(modelOverride);
   return {
     async generateStructuredAnalysis({
       text,
@@ -172,7 +176,7 @@ export function createGeminiProvider(apiKey: string | undefined): AiProvider {
 
       try {
         const callPromise = ai.models.generateContent({
-          model: AI_CONFIG.model,
+          model: resolvedModel,
           contents: userPrompt,
           config: {
             abortSignal: controller.signal,

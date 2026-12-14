@@ -45,16 +45,20 @@ function parseCacheMaxAgeMs(cacheControlHeader: string | null): number {
   return Math.max(60_000, Number(match[1]) * 1000);
 }
 
-async function fetchAppCheckJwks(nowMs = Date.now()): Promise<Record<string, crypto.JsonWebKey>> {
-  if (cachedJwks && cachedJwks.expiresAtMs > nowMs) {
+async function fetchAppCheckJwks(
+  nowMs = Date.now(),
+  options: { forceRefresh?: boolean; fetchImpl?: typeof fetch } = {}
+): Promise<Record<string, crypto.JsonWebKey>> {
+  if (!options.forceRefresh && cachedJwks && cachedJwks.expiresAtMs > nowMs) {
     return cachedJwks.keysByKid;
   }
-  const res = await fetch(FIREBASE_APP_CHECK_JWKS_URL, {
+  const fetchFn = options.fetchImpl ?? fetch;
+  const res = await fetchFn(FIREBASE_APP_CHECK_JWKS_URL, {
     method: 'GET',
     signal: AbortSignal.timeout(5000),
   });
   if (!res.ok) {
-    if (cachedJwks) return cachedJwks.keysByKid;
+    if (cachedJwks && !options.forceRefresh) return cachedJwks.keysByKid;
     throw new Error(`APP_CHECK_JWKS_FETCH_FAILED_${res.status}`);
   }
   const json = (await res.json()) as { keys?: JwkKey[] };
@@ -76,6 +80,18 @@ export function isAppCheckEnforced(): boolean {
   return process.env.APP_CHECK_ENFORCED === 'true';
 }
 
+export function getAppCheckRuntimeStatus(): {
+  enforced: boolean;
+  projectNumberConfigured: boolean;
+  projectIdConfigured: boolean;
+} {
+  return {
+    enforced: isAppCheckEnforced(),
+    projectNumberConfigured: Boolean(process.env.FIREBASE_PROJECT_NUMBER?.trim()),
+    projectIdConfigured: Boolean(readConfiguredProjectId()),
+  };
+}
+
 export interface VerifiedAppCheckToken {
   appId: string;
   issuer: string;
@@ -86,6 +102,7 @@ export interface VerifyAppCheckOptions {
   projectId?: string | null;
   nowMs?: number;
   keysByKid?: Record<string, crypto.JsonWebKey | string>;
+  fetchImpl?: typeof fetch;
 }
 
 /**
@@ -124,8 +141,18 @@ export async function verifyFirebaseAppCheckToken(
     return null;
   }
 
-  const projectNumber = options.projectNumber ?? process.env.FIREBASE_PROJECT_NUMBER ?? null;
-  const projectId = options.projectId ?? readConfiguredProjectId();
+  const projectNumber =
+    options.projectNumber !== undefined
+      ? options.projectNumber
+      : process.env.FIREBASE_PROJECT_NUMBER?.trim() || null;
+  const projectId =
+    options.projectId !== undefined ? options.projectId : readConfiguredProjectId();
+
+  // Fail closed when neither projectNumber nor projectId is configured
+  if (!projectNumber && !projectId) {
+    return null;
+  }
+
   if (projectNumber && payload.iss !== `https://firebaseappcheck.googleapis.com/${projectNumber}`) {
     return null;
   }
@@ -137,14 +164,12 @@ export async function verifyFirebaseAppCheckToken(
       : [];
 
   if (audList.length === 0) return null;
-  if (projectNumber || projectId) {
-    const allowedAudiences = [
-      ...(projectNumber ? [`projects/${projectNumber}`] : []),
-      ...(projectId ? [`projects/${projectId}`] : []),
-    ];
-    if (!audList.some((a) => allowedAudiences.includes(a))) {
-      return null;
-    }
+  const allowedAudiences = [
+    ...(projectNumber ? [`projects/${projectNumber}`] : []),
+    ...(projectId ? [`projects/${projectId}`] : []),
+  ];
+  if (!audList.some((a) => allowedAudiences.includes(a))) {
+    return null;
   }
 
   if (typeof payload.sub !== 'string' || payload.sub.length < 4 || payload.sub.length > 256) {
@@ -157,8 +182,18 @@ export async function verifyFirebaseAppCheckToken(
     return null;
   }
 
-  const keysByKid = options.keysByKid ?? (await fetchAppCheckJwks(options.nowMs));
-  const rawKey = keysByKid[header.kid];
+  let keysByKid =
+    options.keysByKid ??
+    (await fetchAppCheckJwks(options.nowMs, { fetchImpl: options.fetchImpl }));
+  let rawKey = keysByKid[header.kid];
+  if (!rawKey && !options.keysByKid) {
+    // Handle Firebase App Check signing key rotation with a single forced JWKS refresh
+    keysByKid = await fetchAppCheckJwks(options.nowMs, {
+      forceRefresh: true,
+      fetchImpl: options.fetchImpl,
+    });
+    rawKey = keysByKid[header.kid];
+  }
   if (!rawKey) return null;
 
   try {

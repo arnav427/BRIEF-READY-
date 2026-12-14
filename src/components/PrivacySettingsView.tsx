@@ -394,11 +394,11 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
   };
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-4xl space-y-6">
       <PageHeader
         icon={Settings}
         title={dict.privacy.heading}
-        subtitle="Manage your profile, avatar, password, interface language, and complete Firestore data deletion controls."
+        subtitle="Manage your profile, appearance, language, security diagnostics, data portability, and Firestore deletion controls."
         meta={user ? [user.email || 'Signed in', accountTypeLabel] : [accountTypeLabel]}
         actions={
           user ? (
@@ -408,6 +408,29 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           ) : undefined
         }
       />
+
+      {/* Quick section jump bar */}
+      <nav
+        aria-label="Settings sections"
+        className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-[0_1px_2px_rgba(16,33,61,0.04)]"
+      >
+        {(
+          [
+            { id: 'settings-section-profile', label: 'Profile' },
+            { id: 'settings-section-language', label: 'Appearance & Language' },
+            { id: 'settings-section-security', label: 'Security & Privacy' },
+            { id: 'settings-section-diagnostics', label: 'Diagnostics' },
+          ] as const
+        ).map((sec) => (
+          <a
+            key={sec.id}
+            href={`#${sec.id}`}
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold text-[#475569] dark:text-slate-300 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] hover:text-[#10213D] dark:hover:text-white transition-colors"
+          >
+            {sec.label}
+          </a>
+        ))}
+      </nav>
 
       {statusMsg && (
         <Toast
@@ -459,7 +482,7 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
                     </>
                   )
                 ) : (
-                  'Temporary Guest Session'
+                  'Local Session (Not signed in)'
                 )}
               </div>
               <div className="text-xs text-[#475569] dark:text-slate-400 truncate">
@@ -837,10 +860,10 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
               type="button"
               variant="secondary"
               size="sm"
+              leadingIcon={Play}
               onClick={onReplayIntro}
             >
-              <Play className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#22D3EE]" />
-              <span>Replay Introduction</span>
+              Replay Introduction
             </Button>
           </div>
         )}
@@ -1067,11 +1090,15 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
         )}
       </Card>
 
-      {/* SECTION 4: ENGINE TRUST SELF-TEST */}
-      <Card id="settings-section-selftest" className="space-y-3">
+      {/* SECTION 4: SECURITY & ENGINE DIAGNOSTICS */}
+      <Card
+        id="settings-section-diagnostics"
+        data-testid="settings-diagnostics-section"
+        className="space-y-4"
+      >
         <SectionHeader
-          title="Verification Self-Test Suite"
-          subtitle="Run all deterministic extraction, quote-verification, Hindi/Hinglish, and edge-case checks live in your browser."
+          title="Engine Verification & Diagnostics"
+          subtitle="Run the local deterministic verification suite directly in your browser without sending any data over the network."
         />
         <TrustSelfTestPanel />
       </Card>

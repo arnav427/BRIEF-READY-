@@ -1,116 +1,259 @@
-# BriefReady — Make the scope clear before the work begins.
+# BriefReady
 
-**BriefReady** is an evidence-verified Project Clarity and Scope Management platform for freelancers, studios, and agencies. It separates what a client explicitly stated from vague wording and missing decisions so unconfirmed assumptions are never presented as agreed requirements.
+> **"Make the scope clear before the work begins."**
 
----
-
-## Core Capabilities
-
-- **Browser-First Deterministic Engine (`src/engine/rules.ts`, `src/engine/verify.ts`)**: Analyses pasted client messages locally in the browser with zero network calls required. Every extracted item (confirmed or unclear) carries a verbatim character-for-character quote and exact UTF-16 character offsets verified by `verify.ts`. When uncertain, BriefReady classifies items as **Unclear** rather than **Confirmed**.
-- **Scope Gap Radar & Contradiction Detection (`src/engine/radar.ts`)**: Evaluates 7 project packs (`website`, `mobile_app`, `software`, `design_branding`, `video_content`, `digital_marketing`, `general`) and scores each missing decision across four 0–2 dimensions (`scope + cost + delivery + technical`). Flags hedged amounts, relative/event-based deadlines, flexibility phrases, missing quantities, media/size omissions, and conflicting statements.
-- **Transparent Clarity Score & Silent Assumptions Avoided (`src/engine/clarity.ts`)**: Computes Clarity Score strictly from settled core checklist decisions divided by applicable core decisions (excluding user-marked `Not Applicable` items), while surfacing `assumptionsAvoided` (`unclear + missing` count) before commitment.
-- **Trust Self-Test Suite (`src/engine/selfTestCases.ts`, `src/components/TrustSelfTestPanel.tsx`)**: Ships 34 deterministic verification cases inside the UI and test suite to inspect quotation matching, NFC/NFD Indic grapheme equivalence, Indian numbering (`₹` / `Rs` / `lakh` / `crore`), quote boundary splitting, null-safety, and rule fidelity live.
-- **Whole-Thread Conversation Intelligence (`src/engine/conversationAnalysis.ts`)**: Splits multi-turn email/chat threads (`T1`, `T2`, `T3`, ...), filters out the freelancer's/vendor's own outgoing messages from client obligations, detects client reversals and additions across turns, and produces a **True Final Scope** vs. superseded statements.
-- **Multilingual Scope Intelligence (`src/engine/multilingual.ts`, `src/engine/rules.ts`)**: Supports English (full deterministic rule coverage), Hindi & Hinglish (dedicated currency/timeline/deliverable/vague/own-speaker rules plus Devanagari NFC/NFD grapheme verification), and Arabic UI/RTL (`dir="rtl"`), alongside verbatim quote verification for any Unicode script.
-- **Versioned Scope Control, Scope Agreement & Change Estimator (`src/engine/scopeVersions.ts`, `src/components/ScopeVersionsView.tsx`)**: Locks immutable baseline snapshots (`v1.0`, `v1.1`, ...), compares incoming scope additions against the locked baseline across 7 impact dimensions, tracks approval workflows, renders a printable/exportable **Scope Agreement**, and provides an optional Change Request Estimator (all rate/hour inputs are user-supplied and always labeled *"This is not a binding quote."*).
-- **Exports & Client Collaboration (`src/engine/brief.ts`, `src/engine/pdfExport.ts`, `src/engine/whatsappExport.ts`)**:
-  - **Evidence Appendix** included in Markdown, plain text, and PDF exports (including original quote, UTF-16 offset span, and verification badge).
-  - **WhatsApp-ready split copy** formatted strictly at `<= 3500` UTF-16 characters per message chunk (`Part X/Y` when split).
-  - **Shareable Client Review Links (`/api/client-review/:token`)**: Token-gated snapshot view allowing clients to confirm open questions without exposing raw message history or account credentials.
-- **Local Timing & Value Tracking (`src/engine/clarity.ts`)**: Measures actual local analysis latency via `performance.now()` (`Analysed in X.X seconds`) and allows optional user comparison against manual estimation time (`How long would this have taken you by hand?`).
+BriefReady is an AI-powered **Requirements Intelligence and Scope Protection Platform** built for freelancers, agencies, consultants, and product teams. It transforms unstructured client emails, briefs, and chat threads into evidence-backed project briefs—surfacing missing decisions, clarifying approximate commitments, verifying every claim against verbatim quotes, and controlling post-kickoff scope changes.
 
 ---
 
-## Architecture
+## 1. Problem Statement & Solution
 
-```text
-+-----------------------------------------------------------------------------+
-|                        Browser SPA (React 19 + Vite)                        |
-|                                                                             |
-|  [ Create Project Brief ]   [ Whole-Thread ]   [ Scope Versions / Agree ]   |
-|  [ Scope Gap Radar ]        [ Multilingual ]   [ Trust Self-Test (34) ]     |
-|                                                                             |
-|   Deterministic Engine (src/engine/core.ts -> rules, verify, radar,         |
-|   clarity, conversationAnalysis, multilingual, scopeVersions, whatsapp)     |
-|                                                                             |
-|   Lazy Heavy Modules: pdfExport (jsPDF + html2canvas), secondary views,     |
-|   Cinematic Intro, Help Docs, Readiness Report Modal                        |
-+-------------------+-----------------------------------+---------------------+
-                    |                                   |
-      Signed-in Sync| (Owner UID + Rules)               | Optional AI / Review
-                    v                                   v
-+-----------------------------------+   +-------------------------------------+
-|   Firebase Auth & Cloud Firestore |   |   Express Server (server.ts)        |
-|                                   |   |                                     |
-|  - Google Sign-In & Email/Pass    |   |  - POST /api/ai-assist              |
-|  - /projects/{id} (ownerUid lock) |   |    (@google/genai + Zod + verify.ts)|
-|  - /projects/{id}/history (gate)  |   |  - POST /api/scope-drift-assist     |
-|  - /users/{uid} (strict owner)    |   |  - /api/client-review/:token        |
-|  - firestore.rules validated      |   |  - Rate limiter (memory / Redis)    |
-+-----------------------------------+   +-------------------------------------+
-```
+Client projects routinely suffer from hidden assumptions, vague timelines ("around next month"), approximate budgets ("lagbhag ₹50,000"), untracked WhatsApp changes, and misaligned expectations.
+
+BriefReady solves this with a **local-first, evidence-backed workflow**:
+1. **Paste a client request** (email, brief, or multi-turn chat thread in English, Hindi, Hinglish, or Arabic).
+2. **Analyse deterministically in the browser** — no account or external API call required for core analysis.
+3. **Inspect verbatim evidence** — every requirement links directly to its exact UTF-16 character span in the original client text.
+4. **Resolve missing decisions & clarify uncertainty** — generate polite client questions (Email or WhatsApp-ready).
+5. **Lock versioned scope baselines, collect client approval, and control scope drift** with immutable audit history.
 
 ---
 
-## What Is Stored and Who Can See It
+## 2. Core Capabilities
 
-| Data Surface | What Is Stored | Who Can See It | Retention / Control |
-| --- | --- | --- | --- |
-| **Temporary Analysis Mode** (signed out or unsaved) | Everything stays in React browser memory only | Only your current browser tab | Cleared when you reload or close the tab; **nothing is sent to servers** during deterministic analysis |
-| **Saved Projects** (Cloud Firestore `/projects/{id}`) | Brief snapshot, verified items, scope versions, optional timing stats, and raw request text **only when you explicitly click Save** | **Only your authenticated account** (`ownerUid == request.auth.uid` enforced in `firestore.rules`) | `originalText` is immutable once saved; you can delete saved projects at any time |
-| **Shareable Client Review Links** (`/api/client-review/:token`) | Redacted review snapshot: verified summary, deliverables, open questions, clarity score, client answers (**no email, no raw message, no `ownerUid`**) | Anyone holding the unique cryptographic link token | Expires automatically (default **14 days**) and can be revoked immediately by the project owner; configure Firestore TTL on `reviewLinks.expiresAt` (`gcloud firestore fields ttl update expiresAt --collection-group=reviewLinks --enable-ttl`) for automated storage cleanup |
-| **Optional Gemini AI Assist** (`/api/ai-assist`, `/api/scope-drift-assist`) | Pasted request text sent **only** when signed in, AI enhancement is enabled, and you confirm the send dialog | Forwarded from Express to Google's Gemini API using a server-side API key (`AI_CONFIG.model`) | Server never logs request or AI response text. Optional Firebase App Check enforcement via `APP_CHECK_ENFORCED=true`. Depending on your Gemini API plan, Google may retain/review submitted text—do not send confidential client data unless covered by a zero-retention plan |
-| **Account Deletion** (`POST /api/account/delete`) | Verified Firebase ID token triggers server-side cascade deletion across `/projects/{id}`, subcollections (`history`, `conversations`, `scopeVersions`, `changeRequests`), linked `/reviewLinks`, `/users/{uid}`, and Firebase Auth account | Authenticated account owner only | Enforces recent-login checks (`auth/requires-recent-login`) before deleting data |
-| **Portable Project JSON** (`src/engine/projectPortability.ts`) | Single-project export/import (`briefready-project-v1`) | Local file download/upload controlled by the user | Strips `id`, `ownerUid`, `userId`, `reviewRequests`, `reviewTokenHash`, `shareUrl`, `recipientLabel`, `decidedBy`, and `approvalSnapshots`; preserves `scopeVersions`, `changeRequests`, `activeApprovedVersion`, `conversationThread`, and `changeLog`; blocks prototype-pollution keys and enforces a 2 MB pre-parse limit with Zod validation and preview before import |
-| **Browser `localStorage`** (`src/utils/safeStorage.ts`) | Only UI preferences: `briefready_theme`, `briefready_sidebar_theme`, `briefready_lang`, `briefready_intro_skipped`, and optional local avatar image fallback | Your local browser origin only | Wrapped in `safeStorage` try/catch so blocked storage / private browsing never crashes; **never stores client messages** |
-| **Analytics & Telemetry** | **None.** No third-party analytics SDKs, ad trackers, or background beacons | N/A | Analysis duration (`performance.now()`) and optional manual minute estimates stay local unless you save the project |
-
----
-
-## Known Limitations
-
-- **Deterministic Rule Coverage**: Out-of-the-box local rules have full coverage for English website/product/agency briefs and Hindi/Hinglish currency, timeline, undecided deadline, withdrawal, and scope patterns. Other languages (such as Arabic or Spanish) rely on optional AI assist for semantic extraction, though verbatim quoting, UTF-16 offset verification, and grapheme-safe highlighting always work offline.
-- **No Automatic Outgoing Messaging**: BriefReady generates formatted client follow-ups, Scope Agreements, and chunked WhatsApp messages (`<= 3500` chars), but does **not** send emails or WhatsApp messages on your behalf—you copy or download and send them manually.
-- **Non-Binding Change Estimates**: Rate, hour, and change-request estimates in the Scope Versions view are simple deterministic arithmetic from numbers you type (`hours × rate`) and carry an explicit *"This is not a binding quote."* notice.
-- **Auth Providers**: Google Sign-In works immediately with provisioned Firebase config; Email/Password sign-up requires the Email/Password provider enabled under **Firebase Console → Authentication → Sign-in method**.
-- **Multi-Instance Rate Limiting & App Check**: In single-instance deployments, AI rate limits (`10/min`, `120/day` per user, `400/day` global) run in memory. For multi-instance Cloud Run scaling, configure `RATE_LIMIT_REDIS_REST_URL` and `RATE_LIMIT_REDIS_REST_TOKEN`. To enforce Firebase App Check on AI routes, set `APP_CHECK_ENFORCED=true`, `FIREBASE_PROJECT_NUMBER`, and `VITE_FIREBASE_APP_CHECK_SITE_KEY`. Express enforces a `160kb` JSON body limit (`413 PAYLOAD_TOO_LARGE` when exceeded).
-- **Firestore TTL Policy**: Both `firestore.rules` (`existing().expiresAt > request.time`), `/api/client-review/:token` (`410 REVIEW_LINK_EXPIRED`), and `fetchReviewLinkStatus` fail closed on missing, malformed, or past `expiresAt` values; enable Cloud Firestore TTL on `reviewLinks.expiresAt` so expired documents are purged from storage automatically.
+1. **Evidence-First Requirement Analysis** — Separates confirmed requirements, unclear/approximate statements, client exclusions, and missing core decisions.
+2. **Conversation Intelligence** — Supports multi-turn client message threads with polarity reversal and turn-level attribution.
+3. **Multilingual Scope Intelligence** — Handles English, Hindi (Devanagari), Hinglish (Romanized Hindi), and Arabic, including approximate budget and timeline cues across languages.
+4. **Input Quality & Intent Guard** — Detects random gibberish, empty chatter, and greetings without fabricating requirements or scores.
+5. **Scope Gap Radar** — Highlights unsettled core decisions and tracks real Clarity Scores without fake metrics.
+6. **Deterministic Evidence Verification** — Shared browser/server `verifyQuote` engine checking exact normalized matches, approximate `needs_review` diffs, and unverified rejections using grapheme-safe Unicode segmentation.
+7. **Scope Drift Detection** — Compares follow-up client messages against approved scope baselines (deterministically, with optional AI assistance).
+8. **Versioned Scope Control** — Immutable scope snapshots (`v1`, `v2`, ...) with structured Change Requests (`CR-1`, `CR-2`, ...).
+9. **Client Review & Approval Links** — Token-hashed (`/api/client-review/:token`) external review portal showing only approved client-facing summaries (zero internal notes or owner PII), expiry enforcement, and duplicate-response protection.
+10. **Project History & Timeline** — Decision audit log and interactive six-stage Project Lifecycle map.
+11. **Client Communication Drafts** — Polite Email and WhatsApp-formatted clarification and scope-agreement messages.
+12. **Portable Project Export & Validated Import** — Strips sensitive IDs/tokens on export and validates schema + 2 MB size cap before import.
+13. **Optional Consented Gemini AI Enhancement** — Off by default, requires explicit consent, enforces strict schema validation + verbatim quote verification, and preserves deterministic results on any AI outage.
 
 ---
 
-## Setup & Running Locally
+## 3. Live Deployment URLs
+
+- **Development App URL:** `https://ais-dev-kmygrrlt55bimzn3pjoxjw-969594745775.asia-southeast1.run.app`
+- **Shared App URL:** `https://ais-pre-kmygrrlt55bimzn3pjoxjw-969594745775.asia-southeast1.run.app`
+
+---
+
+## 4. System Architecture
+
+- **Frontend (SPA):** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide icons, Motion animations.
+- **Deterministic Core Engine (`src/engine/`):** Runs 100% locally in the browser and is shared identically with the Express backend for verification and self-tests.
+- **Backend Server (`server.ts`, `src/server/`):** Express server mounting Vite middleware in development and static `dist/` assets in production. Handles:
+  - `GET /api/health` — Non-sensitive runtime status (prompt/schema versions, AI configured, App Check enforcement, live rate-limiter backend mode).
+  - `GET /api/verification/privacy-status` — Non-sensitive architectural privacy posture.
+  - `POST /api/verification/self-test` — Authenticated, rate-limited backend verification suite runner.
+  - `POST /api/ai-assist` & `POST /api/scope-drift-assist` — Server-side Gemini proxy with verified Firebase ID token auth, optional App Check, per-user & global rate limits, bounded retries, and deterministic quote verification.
+  - `GET /api/client-review/:token` & `POST /api/client-review/:token/respond` — Public token-gated client approval portal.
+  - `POST /api/account/delete` — Authenticated, rate-limited recursive account deletion (projects, subcollections, review links, Storage avatars, profile doc, Firebase Auth user).
+- **Cloud Persistence (Optional, Sign-In Required):** Firebase Authentication, Cloud Firestore (named database `ai-studio-cfaf5dda-93b2-4677-91e7-962888b43b30`), and Firebase Storage (`storage.rules`).
+
+---
+
+## 5. Tech Stack
+
+| Layer | Technology |
+| --- | --- |
+| UI Framework | React 19, TypeScript, Tailwind CSS v4, Motion, Lucide React |
+| Build Tool | Vite 8 |
+| Backend | Node.js, Express 4, Zod 4 |
+| AI Integration | `@google/genai` (server-side only, default model `gemini-4-hydrogen`) |
+| Cloud Data & Auth | Firebase Auth, Cloud Firestore, Firebase Storage |
+| Export | Markdown, JSON (portable), PDF (`jspdf`) |
+| Testing & Linting | Vitest 5, TypeScript (`tsc --noEmit`), ESLint + `@firebase/eslint-plugin-security-rules` |
+
+---
+
+## 6. Local Setup & Running Instructions
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Start Express + Vite dev server on port 3000
-#    Optional locally: AI_REQUIRE_SIGN_IN=false npm run dev
+# 2. Copy environment template (never commit real secrets)
+cp .env.example .env
+
+# 3. Start full-stack dev server (Express + Vite middleware on port 3000)
 npm run dev
 
-# 3. Run the verification suites
-npm test           # Full Vitest test run
-npm run lint       # TypeScript type-check (tsc --noEmit)
-npm run lint:rules # ESLint check on firestore.rules
-npm run build      # Production Vite bundle
+# 4. Build for production
+npm run build
 ```
 
 ---
 
-## Test Suite Coverage
+## 7. Environment Variables
 
-| Test File | Status | Scope Verified |
-| --- | --- | --- |
-| `tests/round3Reliability.test.ts` | **11 / 11 passing** | All 12 Round 3 reliability scenarios: localized empty/long validation, Express `413` above `160kb`, unanalysable/gibberish quality gate (`score: null`), concurrent review/CR/version locking, `?project=` sync fingerprints, cross-account isolation, invalid/malformed/revoked/expired review links (`400`/`404`/`410`), Hindi/Hinglish WhatsApp conversation reversals/withdrawals/undecided deadlines, rejected CR baseline preservation, and prototype-safe Round 3 export/import |
-| `tests/round3.test.ts` | **15 / 15 passing** | Whole-thread conversation splitting (`T1–T3`), own-speaker exclusion, reversal & final-scope detection, multilingual detection/normalization, locked `ScopeVersion` baseline isolation, 7-dimension change impact, Scope Agreement exports, and Change Estimator summary |
-| `tests/robustness.test.ts` | **4 / 4 passing** | Null/malformed input crash guards (`safeStorage`, `analyzeClientRequest`, `verifyQuote`, `computeClarityScore`), plus the **34-case Trust Self-Test Suite** passing 100% deterministically |
-| `tests/securityAndPortability.test.ts` | **9 / 9 passing** | Security headers, token verification/rate limits, and portable JSON sanitization |
-| `tests/engineFixes.test.ts`, `tests/navigation.test.ts`, `tests/overview.test.ts`, `tests/heldout.test.ts` | **20 / 20 passing** | Engine rule regression fixes, 6-item navigation structure, Overview page, and heldout accuracy suite |
-| `tests/briefready.test.ts` | **62 / 76 passing** | Verbatim `verify.ts` checks, rule extraction, Clarity Score, Scope Gap Radar, WhatsApp export, `firestore.rules` checks, plus 14 pre-existing legacy UI copy/SSR expectation mismatches left unmodified |
+See `.env.example` for safe placeholder templates:
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `GEMINI_API_KEY` | For optional AI | — | Server-side Gemini API key (never exposed to browser) |
+| `GEMINI_MODEL` | No | `gemini-4-hydrogen` | Server-side Gemini model override |
+| `AI_REQUIRE_SIGN_IN` | No | `true` | Require verified Firebase ID token on AI endpoints |
+| `APP_URL` | Optional | — | Public deployment URL |
+| `PORT` | No | `3000` | Express listening port |
+| `RATE_LIMIT_REDIS_REST_URL` | Optional | — | Upstash-compatible Redis REST HTTPS URL for distributed rate limiting |
+| `RATE_LIMIT_REDIS_REST_TOKEN` | Optional | — | Redis REST bearer token (server-side only) |
+| `APP_CHECK_ENFORCED` | No | `false` | Enforce Firebase App Check RS256 verification on AI/self-test endpoints |
+| `FIREBASE_PROJECT_NUMBER` | When App Check enforced | — | Numeric Firebase project number for issuer/audience verification |
+| `VITE_FIREBASE_APP_CHECK_SITE_KEY` | When App Check enabled | — | Public reCAPTCHA v3 site key used by the browser SDK |
 
 ---
 
-## Disclosure
+## 8. Firebase Setup (Firestore & Authentication)
 
-Built using React 19, TypeScript, Vite, Tailwind CSS v4, Firebase Authentication, Cloud Firestore, `@google/genai`, Zod, jsPDF, Lucide React, Express, ESLint, and Vitest.
+- **Firebase Project:** `core-audio-hlxdt`
+- **Firestore Database ID:** `ai-studio-cfaf5dda-93b2-4677-91e7-962888b43b30`
+- **Firestore Rules:** `firestore.rules` (linted with `npm run lint:rules`). Enforces strict owner-only access (`request.auth.uid == resource.data.ownerUid`), verified-email guards on cloud writes, and default deny.
+- **Authentication Providers (Firebase Console):**
+  - Google Sign-In (`google.com`)
+  - Email/Password Sign-In with email verification (`password`) — enable in Firebase Console → Authentication → Sign-in method if not yet toggled.
+- **Firestore TTL Policy (Optional Console Setup):** Configure a TTL policy on `reviewLinks.expiresAt` in Firebase Console to auto-purge expired public review tokens (expired tokens are already rejected with HTTP `410` at runtime).
 
+---
+
+## 9. Firebase Storage Setup & Deployment
+
+`firebase.json` and `storage.rules` are configured at the repository root:
+- Owner-only reads on `/users/{userId}/{fileName}`.
+- Uploads require verified email (`request.auth.token.email_verified == true`), filename matching `^profile_avatar\.(jpg|png|webp)$`, size `<= 2 MB`, and MIME type `image/(jpeg|png|webp)`.
+- Owner deletions (`request.resource == null`) are allowed for authenticated owners so account deletion cleanly removes avatars.
+- Default deny catch-all on `/{allPaths=**}`.
+
+**External Firebase Console Steps Required (not provisioned automatically by local code):**
+1. Enable **Firebase Storage** in Firebase Console for project `core-audio-hlxdt` (bucket `core-audio-hlxdt.firebasestorage.app`).
+2. Deploy Storage rules via Firebase CLI:
+   ```bash
+   firebase deploy --only storage
+   ```
+3. Until Storage is enabled in Firebase Console, profile photo uploads fall back cleanly to local browser preview without breaking account features, and account deletion gracefully tolerates missing/unprovisioned buckets.
+
+---
+
+## 10. Optional Infrastructure Setup
+
+### Distributed Rate Limiting (Upstash Redis REST)
+- Configure `RATE_LIMIT_REDIS_REST_URL` (`https://...`) and `RATE_LIMIT_REDIS_REST_TOKEN`.
+- Invalid URLs, placeholder tokens, or malformed non-integer `INCR` counters are rejected safely.
+- If Redis becomes unreachable at runtime, `TransactionalRateLimiter` falls back to single-instance in-memory rate limiting, logs a sanitized non-credential warning, and reports `distributedRateLimiter: false` with `rateLimiterMode: "redis_degraded_fallback"` on `/api/health` and `/api/verification/privacy-status`.
+
+### Firebase App Check
+1. Enable App Check with **reCAPTCHA v3** in Firebase Console for the web app.
+2. Set `VITE_FIREBASE_APP_CHECK_SITE_KEY`, `FIREBASE_PROJECT_NUMBER`, and `APP_CHECK_ENFORCED=true`.
+3. Server verification (`src/server/appCheck.ts`) validates RS256 signatures against Firebase App Check JWKS, fails closed when project ID/number is missing, and automatically performs a single forced JWKS refresh on signing key rotation (`kid` miss).
+
+---
+
+## 11. Gemini AI Reliability & Configuration
+
+- **Default Model:** `gemini-4-hydrogen` (configurable server-side via `GEMINI_MODEL`).
+- **Retry & Timeout Resilience (`src/server/aiRetry.ts`):** Controlled bounded retries (max 2) with exponential backoff + equal jitter for retryable `429`, `500`, `502`, `503`, transient network errors, and malformed JSON/schema responses, constrained by per-attempt (`12s`) and overall (`28s`) timeout budgets.
+- **Cancellation:** Client-side `AbortController` cancels in-flight requests immediately when switching views, resetting, or unmounting; server listens to `res.on('close')` to abort upstream retries.
+- **Deterministic Fallback:** If Gemini is unavailable, timed out, or unconfigured, deterministic browser results remain completely intact and clearly labeled (`Deterministic Analysis (Local Rules)` vs `AI-Enhanced Analysis`).
+
+---
+
+## 12. Multilingual & Evidence Verification Guarantees
+
+- Verbatim quotes are verified deterministically via `verifyQuote()` (`src/engine/verify.ts`) using Unicode NFC/NFD normalization and `Intl.Segmenter` grapheme boundaries so Devanagari and Arabic combining marks are never split.
+- Approximate commercial and timeline phrases across English (`approximately`, `around`, `may be`, `or thereabouts`), Hindi (`लगभग`, `करीब`, `के आसपास`, `शायद`), and Hinglish (`lagbhag`, `ke aas-paas`, `ke kareeb`, `shayad`) are explicitly classified as `unclear`—never `confirmed`—while preserving exact verbatim client quotes.
+
+---
+
+## 13. Security & Privacy Architecture
+
+- **Local-First Default:** Client text stays in browser memory unless the user explicitly signs in to save projects or consents to optional AI assist.
+- **Strict Isolation:** Firestore and Storage rules enforce owner-only reads/writes; API routes verify Firebase ID tokens cryptographically (never trusting spoofable client UID headers).
+- **Public Review Privacy:** Raw review tokens are SHA-256 hashed; public snapshots strip all owner UIDs, internal notes, and private workspace data; duplicate submissions are rejected safely.
+- **Recursive Account Deletion:** `POST /api/account/delete` is authenticated, rate-limited, and cascades deletion across projects, subcollections (`history`, `conversations`, `scopeVersions`, `changeRequests`), `reviewLinks`, Storage avatars, `/users/{uid}`, and the Firebase Auth user.
+- **HTTP Hardening:** Disables `X-Powered-By`, sets `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, enforces 160 KB JSON payload cap, returns clean JSON errors on `/api/*` without stack traces, and never logs client text or API keys.
+
+---
+
+## 14. Automated Testing & Verification
+
+```bash
+npm test              # Vitest automated suite
+npm run lint          # TypeScript type-check (tsc --noEmit)
+npm run lint:rules    # Firebase security rules ESLint check
+npm run build         # Vite production bundle
+```
+
+### Verified Test Suite Breakdown (11 files, 202 tests passing)
+
+| Test File | Tests | Scope |
+| --- | ---: | --- |
+| `tests/briefready.test.ts` | 76 | Core engine, verification, scoring, exports, multilingual, sentence negation, PDF, security invariants |
+| `tests/reliabilityUpgrade.test.ts` | 35 | Gemini retry/timeout/cancellation, EN/HI/Hinglish approximate values, gibberish/random input guards |
+| `tests/productionReadiness.test.ts` | 27 | `firebase.json`, `storage.rules`, Storage account cleanup, Redis hardening/health, App Check rotation, `GEMINI_MODEL`, 13 multilingual approximate expressions, HTTP security headers & account delete rate limit |
+| `tests/round3.test.ts` | 15 | Scope drift, versioned baselines, change requests, conversation threads |
+| `tests/round3Reliability.test.ts` | 13 | End-to-end server endpoints, UTF-8 payload limits, Redis fallback, client review concurrency |
+| `tests/securityAndPortability.test.ts` | 9 | Review link expiry, server account deletion cascade, portable export/import, App Check RS256 |
+| `tests/navigation.test.ts` | 8 | Sidebar navigation, URL routing, keyboard shortcuts |
+| `tests/overview.test.ts` | 7 | Home dashboard metrics, self-test runner, backend verification endpoints |
+| `tests/engineFixes.test.ts` | 7 | Performance caps, polite requests, anaphora, non-null guards |
+| `tests/robustness.test.ts` | 4 | Built-in self-test suite determinism and robustness |
+| `tests/heldout.test.ts` | 1 | Held-out generalization check |
+| **Total** | **202** | **11/11 test files passing** |
+
+---
+
+## 15. Deployment Status & Submission Transparency
+
+### (A) Working & Verified in Codebase + Automated Tests
+- Local deterministic analysis engine, evidence verifier, clarity scoring, gap radar, scope drift detector, versioned baselines, change requests, client communication drafts, Markdown/PDF/JSON exports, and 202/202 automated tests.
+- Express backend routes (`/api/health`, `/api/verification/*`, `/api/ai-assist`, `/api/scope-drift-assist`, `/api/client-review/*`, `/api/account/delete`), HTTP security headers, rate limiting, and error boundaries.
+- Firestore security rules (`firestore.rules`) passing ESLint security rules validation.
+
+### (B) Implemented in Code — Requires External Console / Environment Configuration
+- **Firebase Storage:** `firebase.json` and `storage.rules` are ready; Storage bucket must be enabled in Firebase Console and rules deployed via `firebase deploy --only storage`.
+- **Distributed Rate Limiting (Redis):** Fully implemented with validation and honest degradation reporting; runs in single-instance in-memory mode until `RATE_LIMIT_REDIS_REST_URL` and `RATE_LIMIT_REDIS_REST_TOKEN` are set.
+- **Firebase App Check:** Client & server RS256 verification with key-rotation refresh implemented; inactive (`APP_CHECK_ENFORCED=false`) until reCAPTCHA v3 is configured in Firebase Console and env vars are set.
+- **Email/Password Auth & Firestore TTL:** Supported in code; confirm Email/Password provider is enabled and `reviewLinks.expiresAt` TTL policy is configured in Firebase Console.
+- **Gemini AI Assist:** Requires `GEMINI_API_KEY` configured in deployment secrets.
+
+### (C) Not Yet Verified Externally
+- Live Firebase Storage bucket upload/deletion against an externally enabled Firebase Console bucket.
+- Live multi-instance Redis load testing against an external Upstash Redis cluster.
+- Live Firebase App Check enforcement with real production reCAPTCHA v3 tokens.
+
+### (D) Future Roadmap
+- Team/agency shared workspaces with role-based permissions.
+- Direct email/Slack/WhatsApp webhook ingestion for automated scope-drift alerts.
+- Automated Playwright visual regression pipeline in CI.
+
+---
+
+## 16. Project Structure
+
+```text
+├── firebase.json                 # Firebase CLI config (Firestore named DB + Storage rules)
+├── firestore.rules               # Cloud Firestore security rules
+├── storage.rules                 # Firebase Storage owner-only avatar rules
+├── server.ts                     # Express full-stack server & API routes
+├── .env.example                  # Safe environment variable template
+├── src/
+│   ├── App.tsx                   # Main workspace state & route orchestration
+│   ├── config/                   # AI config & navigation config
+│   ├── engine/                   # Deterministic analysis, verification, scoring, drift, exports
+│   ├── firebase/                 # Firebase SDK initialization & Firestore/Storage operations
+│   ├── server/                   # API handlers (AI, Scope Drift, Review, Account Delete, Rate Limit, App Check)
+│   └── components/               # Enterprise SaaS UI components (AppShell, OverviewView, Workspace views)
+└── tests/                        # 11 Vitest suites (202 automated tests)
+```
+
+---
+
+## 17. License
+
+Private project — BriefReady.

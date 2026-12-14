@@ -1,4 +1,4 @@
-import type { AnalysisLanguage, LanguageDetectionResult } from './types';
+import type { AnalysisLanguage, LanguageDetectionResult } from './types.ts';
 
 /**
  * Deterministic multilingual language identification & honest coverage reporting.

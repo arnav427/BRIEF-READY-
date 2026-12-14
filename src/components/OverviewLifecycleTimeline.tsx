@@ -3,7 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
-  CheckCircle2,
+  Check,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -21,7 +21,7 @@ import {
   type SavedProject,
 } from '../engine/core';
 import type { WorkspacePageId } from './AppShell';
-import { Button, Card, SectionHeader } from './ui';
+import { Button, Card } from './ui';
 
 interface OverviewLifecycleTimelineProps {
   activeAnalysis: AnalysisState | null;
@@ -37,8 +37,10 @@ type MilestoneStatus = 'completed' | 'current' | 'attention' | 'upcoming';
 
 interface LifecycleMilestone {
   id: string;
+  stepIndex: number;
   stepNumber: string;
   shortTitle: string;
+  stageCaption: string;
   title: string;
   clarityPrinciple: string;
   status: MilestoneStatus;
@@ -170,7 +172,8 @@ function buildSourceFromProject(project: SavedProject): NormalizedLifecycleSourc
           : pendingReview
             ? 'awaiting'
             : 'none',
-    approvedVersion: approvedReview?.version ?? (project.status === isConfirmedStatus ? project.version : null),
+    approvedVersion:
+      approvedReview?.version ?? (project.status === isConfirmedStatus ? project.version : null),
     decisionEventsCount: project.clarityHistory.length,
     savedProjectRef: project,
   };
@@ -205,24 +208,28 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
     return [
       {
         id: 'intake',
+        stepIndex: 1,
         stepNumber: '01',
-        shortTitle: 'Initial Analysis',
-        title: '01. Capture & Analyse Request',
+        shortTitle: 'Ingest & Analyse',
+        stageCaption: 'Capture client request',
+        title: '1. Ingest & Analyse — Capture client request',
         clarityPrinciple: 'Preserve the original client words before interpreting scope.',
         status: 'current',
         statusLabel: 'Start here',
         metricSummary: 'Immutable source capture',
         detailDescription:
-          'Paste a client email, brief, or chat summary. BriefReady keeps the raw wording locked while extracting deliverables, timelines, and ambiguous phrases.',
+          'Paste a client email, brief, or chat thread. BriefReady keeps the raw wording locked while extracting deliverables, timelines, and ambiguous phrases.',
         targetPage: 'analyse',
-        actionLabel: 'Create Project Brief',
+        actionLabel: 'Create project brief',
         icon: FileText,
       },
       {
         id: 'evidence',
+        stepIndex: 2,
         stepNumber: '02',
-        shortTitle: 'Evidence Check',
-        title: '02. Verify Source Evidence',
+        shortTitle: 'Discover & Extract',
+        stageCaption: 'Find all requirements',
+        title: '2. Discover & Extract — Find all requirements',
         clarityPrinciple: 'Never treat an unverified assumption as a confirmed requirement.',
         status: 'upcoming',
         statusLabel: 'Stage 2',
@@ -235,9 +242,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
       },
       {
         id: 'readiness',
+        stepIndex: 3,
         stepNumber: '03',
-        shortTitle: 'Readiness Check',
-        title: '03. Surface Missing Decisions',
+        shortTitle: 'Clarify & Validate',
+        stageCaption: 'Resolve unclear items',
+        title: '3. Clarify & Validate — Resolve unclear items',
         clarityPrinciple: 'Spot unstated access, hosting, and handover gaps early.',
         status: 'upcoming',
         statusLabel: 'Stage 3',
@@ -250,24 +259,28 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
       },
       {
         id: 'clarify',
+        stepIndex: 4,
         stepNumber: '04',
-        shortTitle: 'Clarifications',
-        title: '04. Align via Client Messages',
-        clarityPrinciple: 'Turn open gaps into respectful, structured conversations.',
+        shortTitle: 'Scope & Baseline',
+        stageCaption: 'Lock the agreed scope',
+        title: '4. Scope & Baseline — Lock the agreed scope',
+        clarityPrinciple: 'Turn open gaps into respectful, structured alignment.',
         status: 'upcoming',
         statusLabel: 'Stage 4',
-        metricSummary: 'Email, WhatsApp & Slack drafts',
+        metricSummary: 'Structured clarifications & scope versions',
         detailDescription:
-          'Draft concise clarification messages grounded in your open checklist questions and source excerpts so clients can confirm missing details effortlessly.',
+          'Draft concise clarification messages grounded in your open checklist questions and prepare versioned scope baselines before delivery begins.',
         targetPage: 'communication',
         actionLabel: 'Open Client Messages',
         icon: MailCheck,
       },
       {
         id: 'signoff',
+        stepIndex: 5,
         stepNumber: '05',
-        shortTitle: 'Client Sign-off',
-        title: '05. Obtain Client Sign-off',
+        shortTitle: 'Approve & Share',
+        stageCaption: 'Client approval',
+        title: '5. Approve & Share — Client approval',
         clarityPrinciple: 'Make deliverables, exclusions, and expectations mutually visible.',
         status: 'upcoming',
         statusLabel: 'Stage 5',
@@ -280,9 +293,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
       },
       {
         id: 'guard',
+        stepIndex: 6,
         stepNumber: '06',
-        shortTitle: 'Scope Guard',
-        title: '06. Monitor Scope Changes',
+        shortTitle: 'Track & Control',
+        stageCaption: 'Manage scope changes',
+        title: '6. Track & Control — Manage scope changes',
         clarityPrinciple: 'Evaluate follow-up asks against your approved baseline.',
         status: 'upcoming',
         statusLabel: 'Stage 6',
@@ -351,9 +366,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
   return [
     {
       id: 'intake',
+      stepIndex: 1,
       stepNumber: '01',
-      shortTitle: 'Initial Analysis',
-      title: '01. Initial Request & Extraction',
+      shortTitle: 'Ingest & Analyse',
+      stageCaption: 'Capture client request',
+      title: '1. Ingest & Analyse — Initial Request & Extraction',
       clarityPrinciple: 'Original wording stays immutable while requirements are extracted.',
       status: hasAnalysis ? 'completed' : 'current',
       statusLabel: hasAnalysis ? 'Completed' : 'Ready to start',
@@ -362,16 +379,18 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
         : 'No request text yet',
       detailDescription: hasAnalysis
         ? `Extracted ${source.totalRequirements} structured items from ${source.originalLength.toLocaleString()} source characters while preserving the original client text.`
-        : 'Add a client message or brief in Create Project Brief to begin structured requirement extraction.',
+        : 'Add a client message or brief in New Brief to begin structured requirement extraction.',
       targetPage: 'analyse',
-      actionLabel: hasAnalysis ? 'Review Request Brief' : 'Create Project Brief',
+      actionLabel: hasAnalysis ? 'Review Request Brief' : 'Create project brief',
       icon: FileText,
     },
     {
       id: 'evidence',
+      stepIndex: 2,
       stepNumber: '02',
-      shortTitle: 'Evidence Check',
-      title: '02. Evidence & Source Verification',
+      shortTitle: 'Discover & Extract',
+      stageCaption: 'Find all requirements',
+      title: '2. Discover & Extract — Evidence & Source Verification',
       clarityPrinciple: 'Confirmed scope points trace to verbatim quotes and offsets.',
       status: evidenceStatus,
       statusLabel: STATUS_TEXT[evidenceStatus],
@@ -386,9 +405,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
     },
     {
       id: 'readiness',
+      stepIndex: 3,
       stepNumber: '03',
-      shortTitle: 'Readiness Check',
-      title: '03. Readiness & Missing Decisions',
+      shortTitle: 'Clarify & Validate',
+      stageCaption: 'Resolve unclear items',
+      title: '3. Clarify & Validate — Readiness & Missing Decisions',
       clarityPrinciple: 'Resolve blockers before quoting effort or delivery milestones.',
       status: readinessStatus,
       statusLabel:
@@ -409,9 +430,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
     },
     {
       id: 'clarify',
+      stepIndex: 4,
       stepNumber: '04',
-      shortTitle: 'Clarifications',
-      title: '04. Client Communication & Alignment',
+      shortTitle: 'Scope & Baseline',
+      stageCaption: 'Lock the agreed scope',
+      title: '4. Scope & Baseline — Client Alignment & Baseline',
       clarityPrinciple: 'Send structured clarification notes grounded in real source quotes.',
       status: clarifyStatus,
       statusLabel: STATUS_TEXT[clarifyStatus],
@@ -426,9 +449,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
     },
     {
       id: 'signoff',
+      stepIndex: 5,
       stepNumber: '05',
-      shortTitle: 'Client Sign-off',
-      title: '05. Versioned Client Sign-off',
+      shortTitle: 'Approve & Share',
+      stageCaption: 'Client approval',
+      title: '5. Approve & Share — Versioned Client Sign-off',
       clarityPrinciple: 'Lock shared expectations visibly before committing to build.',
       status: signoffStatus,
       statusLabel:
@@ -461,9 +486,11 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
     },
     {
       id: 'guard',
+      stepIndex: 6,
       stepNumber: '06',
-      shortTitle: 'Scope Guard',
-      title: '06. Baseline Monitoring & History',
+      shortTitle: 'Track & Control',
+      stageCaption: 'Manage scope changes',
+      title: '6. Track & Control — Baseline Monitoring & History',
       clarityPrinciple: 'Detect follow-up additions before they become unbilled rework.',
       status: guardStatus,
       statusLabel:
@@ -476,7 +503,7 @@ function deriveMilestones(source: NormalizedLifecycleSource): LifecycleMilestone
           ? `${source.pendingScopeChanges} follow-up scope change${source.pendingScopeChanges === 1 ? '' : 's'} detected against your baseline awaiting accept or defer decisions.`
           : source.scopeChangesTotal > 0
             ? `${source.scopeChangesTotal} follow-up comparison${source.scopeChangesTotal === 1 ? '' : 's'} reviewed and logged cleanly alongside your decision history.`
-            : 'Paste any future client email or message into Scope Changes to compare it against your confirmed baseline.',
+            : 'Paste any future client email or message into Scope Control to compare it against your confirmed baseline.',
       targetPage: 'scope_drift',
       actionLabel: 'Inspect Scope Changes',
       icon: GitCompareArrows,
@@ -488,16 +515,16 @@ const NODE_RING_CLASS: Record<MilestoneStatus, string> = {
   completed:
     'bg-emerald-600 dark:bg-emerald-500 text-white border-emerald-600 dark:border-emerald-400 shadow-xs',
   current:
-    'bg-[#2563EB] dark:bg-[#3B82F6] text-white border-[#2563EB] dark:border-[#06B6D4] ring-4 ring-[#2563EB]/15 dark:ring-[#06B6D4]/20 shadow-sm',
+    'bg-gradient-to-br from-[#2563EB] to-[#3B82F6] text-white border-[#2563EB] dark:border-[#38BDF8] ring-4 ring-[#2563EB]/15 dark:ring-[#38BDF8]/20 shadow-[0_6px_14px_-4px_rgba(37,99,235,0.5)]',
   attention:
     'bg-amber-500 text-white border-amber-500 ring-4 ring-amber-500/15 shadow-xs',
   upcoming:
-    'bg-[#F5F8FD] dark:bg-[#071A33] text-[#475569] dark:text-slate-400 border-[#CBD5E1] dark:border-[#1E3A5F]',
+    'bg-[#F8FAFC] dark:bg-[#0B2545] text-[#475569] dark:text-slate-300 border-[#CBD5E1] dark:border-[#1E3A5F]',
 };
 
 const STATUS_TEXT_CLASS: Record<MilestoneStatus, string> = {
   completed: 'text-emerald-700 dark:text-emerald-400',
-  current: 'text-[#2563EB] dark:text-[#38BDF8]',
+  current: 'text-[#2563EB] dark:text-[#60A5FA]',
   attention: 'text-amber-700 dark:text-amber-300',
   upcoming: 'text-[#475569] dark:text-slate-400',
 };
@@ -581,19 +608,20 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
   const activeStage = milestones[selectedStageIdx] ?? milestones[0];
   const ActiveStageIcon = activeStage.icon;
 
-  // Progress bar fill ratio along the 6 nodes (between node 1 center and node 6 center)
-  const progressSegments = Math.max(
-    0,
-    Math.min(
-      5,
-      milestones.reduce((highestIdx, m, idx) => {
-        if (m.status === 'completed' || m.status === 'current' || m.status === 'attention') {
-          return idx;
-        }
-        return highestIdx;
-      }, 0)
-    )
-  );
+  const progressSegments = currentSource.isPreviewMode
+    ? 0
+    : Math.max(
+        0,
+        Math.min(
+          5,
+          milestones.reduce((highestIdx, m, idx) => {
+            if (m.status === 'completed' || m.status === 'current' || m.status === 'attention') {
+              return idx;
+            }
+            return highestIdx;
+          }, 0)
+        )
+      );
   const trackFillPercent = (progressSegments / (milestones.length - 1)) * 100;
 
   const handleOpenStageWorkspace = () => {
@@ -605,19 +633,28 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
   };
 
   return (
-    <section className="space-y-3" aria-label="Project lifecycle timeline">
-      <SectionHeader
-        title="Project Lifecycle"
-        subtitle={
-          currentSource.isPreviewMode
-            ? 'Six structured stages from initial client request to protected scope baseline.'
-            : `${currentSource.label} · ${currentSource.projectTypeLabel}`
-        }
-        actions={
+    <section aria-label="Project lifecycle timeline">
+      <Card className="space-y-5">
+        {/* Card Header matching enterprise reference */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <h2 className="text-[15px] sm:text-base font-bold text-[#10213D] dark:text-white tracking-tight">
+              Project Lifecycle{' '}
+              <span className="font-normal text-[#475569] dark:text-slate-300">
+                — Make the scope clear before the work begins.
+              </span>
+            </h2>
+            <p className="text-xs text-[#475569] dark:text-slate-300">
+              {currentSource.isPreviewMode
+                ? 'Interactive six-stage map from raw request to approved scope baseline.'
+                : `${currentSource.label} · ${currentSource.projectTypeLabel}`}
+            </p>
+          </div>
+
           <div className="flex flex-wrap items-center gap-2.5">
             {!currentSource.isPreviewMode && (
               <span className="text-xs font-medium text-[#475569] dark:text-slate-300 tabular-nums">
-                {completedCount} of {milestones.length} milestones complete
+                {completedCount} of {milestones.length} complete
                 {currentSource.clarityScore !== null && (
                   <>
                     {' '}
@@ -632,43 +669,41 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                 aria-label="Select project lifecycle to preview"
                 value={currentSource.sourceKey}
                 onChange={(e) => setSelectedSourceKey(e.target.value)}
-                className="max-w-[220px] sm:max-w-[260px] truncate text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#071A33] dark:text-slate-100 px-2.5 py-1.5 min-h-[36px] cursor-pointer"
+                className="max-w-[220px] sm:max-w-[260px] truncate text-xs font-medium rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#0B2545] text-[#10213D] dark:text-slate-100 px-2.5 py-1.5 min-h-[34px] cursor-pointer"
               >
                 {availableSources.map((src) => (
                   <option key={src.sourceKey} value={src.sourceKey}>
-                    {src.sourceKey === 'active_session'
-                      ? `Active: ${src.label}`
-                      : src.label}
+                    {src.sourceKey === 'active_session' ? `Active: ${src.label}` : src.label}
                   </option>
                 ))}
               </select>
             )}
           </div>
-        }
-      />
+        </div>
 
-      <Card className="space-y-6">
-        {/* Connected Milestone Track (Horizontal on Desktop, Vertical Timeline on Mobile) */}
-        <div className="relative">
-          {/* Desktop Connecting Rail — precisely centered on w-10 node circles (1px border + 8px pad + 20px radius = 29px) */}
+        {/* Connected 6-Stage Track */}
+        <div className="relative pt-1">
+          {/* Desktop Horizontal Connecting Rail */}
           <div
             aria-hidden="true"
-            className="hidden lg:block absolute top-[28px] left-[8.33%] right-[8.33%] h-0.5 rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F] overflow-hidden"
+            className="hidden lg:block absolute top-[26px] left-[8.33%] right-[8.33%] h-[2px] rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F] overflow-hidden"
           >
-            <div
-              className={`h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#06B6D4] origin-left ${
-                prefersReduced ? '' : 'transition-transform duration-300'
-              }`}
-              style={{
-                transform: `scaleX(${Math.max(0.04, trackFillPercent / 100)})`,
-              }}
-            />
+            {trackFillPercent > 0 && (
+              <div
+                className={`h-full rounded-full bg-gradient-to-r from-[#2563EB] via-[#3B82F6] to-[#06B6D4] origin-left ${
+                  prefersReduced ? '' : 'transition-transform duration-300'
+                }`}
+                style={{
+                  transform: `scaleX(${Math.min(1, trackFillPercent / 100)})`,
+                }}
+              />
+            )}
           </div>
 
-          {/* Mobile Vertical Connecting Rail (single column < sm, 1px border + 12px pad + 20px radius = 33px) */}
+          {/* Mobile Vertical Connecting Rail */}
           <div
             aria-hidden="true"
-            className="sm:hidden absolute left-[32px] top-7 bottom-7 w-0.5 rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F]"
+            className="sm:hidden absolute left-[28px] top-7 bottom-7 w-[2px] rounded-full bg-[#E2E8F0] dark:bg-[#1E3A5F]"
           />
 
           <div
@@ -691,41 +726,59 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                   onKeyDown={(e) => handleStageKeyDown(e, idx)}
                   aria-pressed={isSelected}
                   aria-current={isSelected ? 'step' : undefined}
-                  aria-label={`Stage ${milestone.stepNumber}: ${milestone.shortTitle}, ${milestone.statusLabel}`}
-                  className={`group text-left lg:text-center flex lg:flex-col items-center gap-3 lg:gap-2.5 p-3 lg:p-2 rounded-xl border transition-colors min-h-[44px] cursor-pointer ${
+                  aria-label={`Stage ${milestone.stepIndex}: ${milestone.shortTitle}, ${milestone.statusLabel}`}
+                  className={`group text-left lg:text-center flex lg:flex-col items-center gap-3 lg:gap-2 p-2.5 lg:p-2 rounded-xl border transition-colors min-h-[44px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] ${
                     isSelected
-                      ? 'bg-[#EFF6FF]/75 dark:bg-[#13325C]/65 border-[#2563EB]/45 dark:border-[#38BDF8]/55 shadow-2xs'
+                      ? 'bg-[#EFF6FF]/75 dark:bg-[#13325C]/65 border-[#2563EB]/35 dark:border-[#38BDF8]/45'
                       : 'border-transparent hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]/35 hover:border-[#E2E8F0] dark:hover:border-[#1E3A5F]'
                   }`}
                 >
-                  {/* Node Circle */}
+                  {/* Numbered Circular Node */}
                   <span
-                    className={`relative z-10 w-10 h-10 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                    className={`relative z-10 w-9 h-9 rounded-full border-2 flex items-center justify-center text-xs font-bold tabular-nums shrink-0 ${
                       prefersReduced ? '' : 'transition-transform duration-150 group-hover:scale-105'
                     } ${NODE_RING_CLASS[milestone.status]}`}
                   >
                     {milestone.status === 'completed' ? (
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <Check className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
                     ) : milestone.status === 'attention' ? (
                       <AlertTriangle className="w-4 h-4" aria-hidden="true" />
                     ) : (
-                      <Icon className="w-4 h-4" aria-hidden="true" />
+                      <span>{milestone.stepIndex}</span>
                     )}
                   </span>
 
-                  {/* Step Title & Quiet Metadata */}
+                  {/* Stage Label + Caption */}
                   <div className="min-w-0 flex-1 lg:flex-initial space-y-0.5">
-                    <div className="text-[11px] font-mono text-[#475569] dark:text-slate-400 tabular-nums">
-                      Stage {milestone.stepNumber}
+                    <div className="inline-flex items-center lg:justify-center gap-1 max-w-full">
+                      <Icon
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          milestone.status === 'current' || isSelected
+                            ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'text-[#64748B] dark:text-slate-400'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`text-xs font-bold leading-snug truncate lg:whitespace-normal ${
+                          milestone.status === 'current' || isSelected
+                            ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                            : 'text-[#10213D] dark:text-white'
+                        }`}
+                      >
+                        {milestone.shortTitle}
+                      </span>
                     </div>
-                    <div className="text-xs font-bold text-[#071A33] dark:text-white leading-snug truncate lg:whitespace-normal">
-                      {milestone.shortTitle}
+                    <div className="text-[11px] text-[#475569] dark:text-slate-300 leading-tight">
+                      {milestone.stageCaption}
                     </div>
-                    <div
-                      className={`text-[11px] font-semibold ${STATUS_TEXT_CLASS[milestone.status]}`}
-                    >
-                      {milestone.statusLabel}
-                    </div>
+                    {!currentSource.isPreviewMode && (
+                      <div
+                        className={`text-[10px] font-semibold ${STATUS_TEXT_CLASS[milestone.status]}`}
+                      >
+                        {milestone.statusLabel}
+                      </div>
+                    )}
                   </div>
                 </button>
               );
@@ -733,51 +786,46 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
           </div>
         </div>
 
-        {/* Interactive Stage Inspector (Hairline-separated, zero nested cards) */}
+        {/* Hairline-Separated Interactive Stage Inspector */}
         <motion.div
           key={`${currentSource.sourceKey}:${activeStage.id}`}
-          initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 6 }}
+          initial={prefersReduced ? { opacity: 1 } : { opacity: 0, y: 4 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-          className="pt-5 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+          transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+          className="pt-4 border-t border-[#E2E8F0] dark:border-[#1E3A5F] flex flex-col lg:flex-row lg:items-center justify-between gap-4"
         >
-          <div className="flex items-start gap-3.5 min-w-0 max-w-2xl">
-            <span className="w-10 h-10 rounded-xl bg-[#EFF6FF] dark:bg-[#13325C] text-[#2563EB] dark:text-[#38BDF8] flex items-center justify-center shrink-0 mt-0.5">
-              <ActiveStageIcon className="w-5 h-5" aria-hidden="true" />
+          <div className="flex items-start gap-3 min-w-0 max-w-2xl">
+            <span className="w-9 h-9 rounded-xl bg-[#EFF6FF] dark:bg-[#13325C] text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center shrink-0 mt-0.5">
+              <ActiveStageIcon className="w-4 h-4" aria-hidden="true" />
             </span>
 
-            <div className="space-y-1.5 min-w-0">
+            <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#475569] dark:text-slate-300 tabular-nums">
                 <span className={`font-semibold ${STATUS_TEXT_CLASS[activeStage.status]}`}>
                   {activeStage.statusLabel}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{activeStage.metricSummary}</span>
-                <span aria-hidden="true">·</span>
-                <span className="text-[#071A33] dark:text-slate-100 font-medium">
-                  {activeStage.clarityPrinciple}
-                </span>
               </div>
 
-              <h3 className="text-base font-bold text-[#071A33] dark:text-white">
+              <h3 className="text-sm font-bold text-[#10213D] dark:text-white">
                 {activeStage.title}
               </h3>
 
-              <p className="text-xs sm:text-sm text-[#475569] dark:text-slate-300 leading-relaxed">
+              <p className="text-xs text-[#475569] dark:text-slate-300 leading-relaxed">
                 {activeStage.detailDescription}
               </p>
             </div>
           </div>
 
-          {/* Interactive Stepper + Direct Action */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 aria-label="Previous lifecycle stage"
                 disabled={selectedStageIdx === 0}
                 onClick={() => setSelectedStageIdx((i) => Math.max(0, i - 1))}
-                className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#071A33] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#10213D] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -788,7 +836,7 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                 onClick={() =>
                   setSelectedStageIdx((i) => Math.min(milestones.length - 1, i + 1))
                 }
-                className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#071A33] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#475569] dark:text-slate-300 hover:text-[#10213D] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -798,27 +846,27 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
               <>
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="xs"
                   trailingIcon={ArrowRight}
                   onClick={onStartNewAnalysis}
-                  className="min-h-[38px] cursor-pointer"
+                  className="min-h-[34px] cursor-pointer"
                 >
-                  Create Project Brief
+                  Create project brief
                 </Button>
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   leadingIcon={Sparkles}
                   onClick={onLoadSampleAndOpen}
-                  className="min-h-[38px] cursor-pointer"
+                  className="min-h-[34px] cursor-pointer"
                 >
-                  Try Sample Request
+                  Try sample
                 </Button>
               </>
             ) : (
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 trailingIcon={ArrowRight}
                 onClick={handleOpenStageWorkspace}
                 title={
@@ -826,9 +874,9 @@ export const OverviewLifecycleTimeline: React.FC<OverviewLifecycleTimelineProps>
                     ? `Open ${currentSource.label}`
                     : activeStage.actionLabel
                 }
-                className="min-h-[38px] max-w-full cursor-pointer"
+                className="min-h-[34px] max-w-full cursor-pointer"
               >
-                <span className="inline-block max-w-[200px] sm:max-w-[260px] truncate align-bottom">
+                <span className="inline-block max-w-[190px] sm:max-w-[240px] truncate align-bottom">
                   {currentSource.savedProjectRef
                     ? `Open ${currentSource.label}`
                     : activeStage.actionLabel}

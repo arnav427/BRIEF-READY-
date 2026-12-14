@@ -8,13 +8,13 @@ import type {
   Question,
   Requirement,
   RequirementPolarity,
-} from './types';
+} from './types.ts';
 import {
   getClarificationQuestionTemplate,
   resolveEffectiveAnalysisLanguage,
-} from './language';
-import vagueLexicon from './vagueLexicon.json';
-import { normalise, normaliseWithMap, verifyQuote, type NormalisedTextMap } from './verify';
+} from './language.ts';
+import vagueLexicon from './vagueLexicon.json' with { type: 'json' };
+import { normalise, normaliseWithMap, verifyQuote, type NormalisedTextMap } from './verify.ts';
 
 export const MAX_ANALYSIS_ITEMS = 150;
 export const TRUNCATION_NOTICE =
@@ -91,10 +91,10 @@ export interface RuleEngineOutput {
 }
 
 const HEDGE_WORDS_PATTERN =
-  '(?:\\b(?:around|about|approx(?:imately)?|roughly|nearly|almost|up\\s+to|maybe|perhaps|possibly|circa|tentative(?:ly)?|estimated?|lagbhag|kareeb|karib|takreeban|takriban|shayad)\\b|~|लगभग|करीब|तकरीबन|शायद)';
+  '(?:\\b(?:around|about|approx(?:imately)?|roughly|nearly|almost|up\\s+to|maybe|may\\s+be|might\\s+be|could\\s+be|perhaps|possibly|circa|tentative(?:ly)?|estimated?|lagbhag|kareeb|karib|takreeban|takriban|shayad)\\b|~|लगभग|करीब|तकरीबन|शायद)';
 
 const BUDGET_HEDGE_WORDS_PATTERN =
-  '(?:\\b(?:around|about|approx(?:imately)?|roughly|nearly|almost|maybe|perhaps|possibly|circa|tentative(?:ly)?|estimated?|lagbhag|kareeb|karib|takreeban|takriban|shayad)\\b|~|लगभग|करीब|तकरीबन|शायद)';
+  '(?:\\b(?:around|about|approx(?:imately)?|roughly|nearly|almost|maybe|may\\s+be|might\\s+be|could\\s+be|perhaps|possibly|circa|tentative(?:ly)?|estimated?|lagbhag|kareeb|karib|takreeban|takriban|shayad)\\b|~|लगभग|करीब|तकरीबन|शायद)';
 
 const NUMBER_WORDS_TO_20 =
   'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty';
@@ -491,7 +491,7 @@ export function analyseClauseContext(
 
   // 4. Uncertain / optional cues
   const uncertainRegex =
-    /\b(?:maybe|perhaps|possibly|might|if\s+possible|not\s+sure(?:\s+yet)?|could\s+be|could\s+add|would\s+be\s+nice|nice\s+to\s+have|optional|thinking\s+about|considering|ideally|down\s+the\s+line|in\s+phase\s+2|phase\s+2|later\s+on|later|shayad|zarurat\s+pade|baad\s+mein|dekh\s+lenge)\b|(?:शायद|बाद\s+में|देख\s+लेंगे)/gi;
+    /\b(?:maybe|may\s+be|might\s+be|perhaps|possibly|might|if\s+possible|not\s+sure(?:\s+yet)?|could\s+be|could\s+add|would\s+be\s+nice|nice\s+to\s+have|optional|thinking\s+about|considering|ideally|down\s+the\s+line|in\s+phase\s+2|phase\s+2|later\s+on|later|shayad|zarurat\s+pade|baad\s+mein|dekh\s+lenge)\b|(?:शायद|बाद\s+में|देख\s+लेंगे)/gi;
   while ((m = uncertainRegex.exec(clauseText)) !== null) {
     const cue = m[0].trim();
     const before = clauseText.slice(0, m.index);
@@ -2171,10 +2171,10 @@ export function runRuleBasedAnalysis(
         '(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|जनवरी|फ़रवरी|फरवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर)';
       const hedgedDateSpans: Array<{ start: number; end: number }> = [];
       const trailingApproxPattern =
-        '(?:ke\\s+aas\\s*paas|ke\\s+kareeb|ke\\s+karib|के\\s+आसपास|के\\s+करीब|\\b(?:approx(?:imately)?|roughly|around|or\\s+so|lagbhag|karib|kareeb|takreeban)\\b|लगभग|करीब|तकरीबन|\\+/-)';
+        '(?:ke\\s+aas[-\\s]*paas|ke\\s+kareeb|ke\\s+karib|के\\s+आस[-\\s]*पास|के\\s+करीब|\\b(?:approx(?:imately)?|roughly|around|or\\s+so|or\\s+thereabouts|thereabouts|lagbhag|karib|kareeb|takreeban)\\b|लगभग|करीब|तकरीबन|\\+/-)';
       const hedgedDatePatterns = [
         new RegExp(
-          `(${HEDGE_WORDS_PATTERN}\\s+(?:(?:by|before|until|on|around|tak|तक)\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${monthNamesPat}(?:\\s+\\d{4})?|${monthNamesPat}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s*\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d+\\s+(?:days?|weeks?|months?|दिन|हफ्ते|सप्ताह|महीने)|(?:next|this|agle|is|अगले|इस)\\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|week|month|quarter|year|mahine|hafte|महीने|हफ्ते|सप्ताह)|${monthNamesPat}(?:\\s+\\d{4})?)(?:\\s+(?:tak|ke\\s+aas\\s*paas|ke\\s+kareeb|ke\\s+karib|तक|के\\s+आसपास))?)`,
+          `(${HEDGE_WORDS_PATTERN}\\s+(?:(?:by|before|until|on|around|tak|तक)\\s+)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${monthNamesPat}(?:\\s+\\d{4})?|${monthNamesPat}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s*\\d{4})?|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|\\d+\\s+(?:days?|weeks?|months?|दिन|हफ्ते|सप्ताह|महीने)|(?:next|this|agle|is|अगले|इस)\\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|week|month|quarter|year|mahine|hafte|महीने|हफ्ते|सप्ताह)|${monthNamesPat}(?:\\s+\\d{4})?)(?:\\s+(?:tak|ke\\s+aas[-\\s]*paas|ke\\s+kareeb|ke\\s+karib|तक|के\\s+आस[-\\s]*पास))?)`,
           'gi'
         ),
         new RegExp(
@@ -2501,7 +2501,7 @@ export function runRuleBasedAnalysis(
           'gi'
         ),
         new RegExp(
-          `(\\b\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?\\s+(?:ke\\s+aas\\s*paas|ke\\s+karib|ke\\s+kareeb|के\\s+आसपास|के\\s+करीब)\\s+(?:${budgetContextWords}))`,
+          `(\\b\\d+(?:,\\d{2,3})*(?:\\.\\d{1,2})?\\s+(?:ke\\s+aas[-\\s]*paas|ke\\s+karib|ke\\s+kareeb|के\\s+आस[-\\s]*पास|के\\s+करीब)\\s+(?:${budgetContextWords}))`,
           'gi'
         ),
       ];

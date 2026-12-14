@@ -23,3 +23,20 @@ export const AI_CONFIG = {
   systemInstruction:
     'You analyse one pasted client request for a freelancer. Return only JSON matching the schema. For every item, `quote` must be copied verbatim, character for character from the request: never paraphrase, translate or merge sentences. Use `status: "confirmed"` only when the request explicitly states the point with a concrete, unconditional value. Use `"unclear"` when the point is approximate, hedged, conditional, vague, partial or relative (including "around", "approximately", "maybe", "lagbhag", "kareeb", "shayad", "if approved"). If you are unsure, use `"unclear"`. Do not invent requirements the client did not state. If the input is random nonsense, gibberish, or unrelated social chatter with zero project work or deliverables, return empty arrays for `items`, `suggested_gaps`, and `contradictions`. Put missing decisions only in `suggested_gaps` as polite questions when the text actually describes a project. Report contradictions only when two quoted statements truly conflict. Keep the original language of the request in quotes; write descriptions in the language requested.',
 } as const;
+
+const SAFE_GEMINI_MODEL_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,79}$/;
+
+/**
+ * Resolves the Gemini model name on the server.
+ * Preserves `gemini-4-hydrogen` as the default while allowing server-side
+ * override through the `GEMINI_MODEL` environment variable.
+ */
+export function getServerGeminiModel(override?: string): string {
+  const candidate = (
+    override ?? (typeof process !== 'undefined' ? process.env?.GEMINI_MODEL : undefined)
+  )?.trim();
+  if (candidate && SAFE_GEMINI_MODEL_REGEX.test(candidate)) {
+    return candidate;
+  }
+  return AI_CONFIG.model;
+}

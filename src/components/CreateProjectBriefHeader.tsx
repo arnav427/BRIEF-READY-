@@ -51,7 +51,7 @@ export const CreateProjectBriefHeader: React.FC<CreateProjectBriefHeaderProps> =
   return (
     <header
       id="project-brief-header"
-      className="relative rounded-2xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-xs px-5 py-5 sm:px-6 sm:py-5"
+      className="relative rounded-2xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-[0_1px_2px_rgba(16,33,61,0.04),0_6px_18px_-8px_rgba(16,33,61,0.08)] px-5 py-5 sm:px-6 sm:py-5"
     >
       {/* Subtle architectural gradient sheen */}
       <div
@@ -62,11 +62,11 @@ export const CreateProjectBriefHeader: React.FC<CreateProjectBriefHeaderProps> =
       <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-3">
-            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#071A33] to-[#2563EB] text-white flex items-center justify-center shadow-xs shrink-0">
+            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#2563EB] to-[#3B82F6] text-white flex items-center justify-center shadow-[0_6px_14px_-4px_rgba(37,99,235,0.45)] shrink-0">
               <FilePlus2 className="w-5 h-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#10243A] dark:text-white">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#10213D] dark:text-white">
                 Create Project Brief
               </h1>
               <p className="text-xs sm:text-sm text-[#475569] dark:text-slate-300 leading-relaxed">

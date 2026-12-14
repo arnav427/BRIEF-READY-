@@ -386,9 +386,9 @@ export const WorkspacePageRenderer: React.FC<WorkspacePageRendererProps> = (prop
     return (
       <nav
         aria-label="Open project workspace tabs"
-        className="flex flex-wrap items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-xs"
+        className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-2xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-[0_1px_2px_rgba(16,33,61,0.04),0_6px_18px_-8px_rgba(16,33,61,0.08)]"
       >
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#475569] dark:text-slate-300 px-2 shrink-0">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-slate-300 px-2 shrink-0 max-w-[220px] truncate">
           {activeProjectTitle || 'Current analysis'}
         </span>
         <div className="flex flex-wrap items-center gap-1">
@@ -400,10 +400,10 @@ export const WorkspacePageRenderer: React.FC<WorkspacePageRendererProps> = (prop
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveView(tab.targetPage)}
-                className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 min-h-[34px] rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                   active
-                    ? 'bg-[#0B2545] text-white dark:bg-[#2563EB] dark:text-white shadow-xs'
-                    : 'text-[#475569] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-[#13325C] hover:text-[#071A33] dark:hover:text-white'
+                    ? 'bg-gradient-to-r from-[#2563EB] to-[#3B82F6] text-white shadow-[0_4px_12px_-3px_rgba(37,99,235,0.5)]'
+                    : 'text-[#475569] dark:text-slate-300 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] hover:text-[#10213D] dark:hover:text-white'
                 }`}
               >
                 {tab.label}

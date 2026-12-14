@@ -28,6 +28,7 @@ import {
   TransactionalRateLimiter,
 } from './src/server/rateLimiter.ts';
 import {
+  getAppCheckRuntimeStatus,
   isAppCheckEnforced,
   validateOptionalAppCheck,
   type VerifiedAppCheckToken,
@@ -37,6 +38,10 @@ import {
   handleAccountDeleteRequest,
   type AccountDeleteStore,
 } from './src/server/accountDeleteHandler.ts';
+import {
+  handleGetVerificationPrivacyStatus,
+  handleRunVerificationSelfTest,
+} from './src/server/verificationHandler.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +58,8 @@ export interface CreateAppOptions {
   appCheckEnforced?: boolean;
   rateLimiter?: TransactionalRateLimiter;
   readRateLimiter?: TransactionalRateLimiter;
+  verificationRateLimiter?: TransactionalRateLimiter;
+  accountDeleteRateLimiter?: TransactionalRateLimiter;
   requireSignInForAi?: boolean;
   globalDailyMaxRequests?: number;
 }
@@ -61,6 +68,15 @@ export function createApp(options: CreateAppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  // Security headers (iframe-compatible: intentionally omits X-Frame-Options: DENY)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    next();
+  });
 
   const requireSignInForAi =
     options.requireSignInForAi ?? (process.env.AI_REQUIRE_SIGN_IN !== 'false');
@@ -82,6 +98,12 @@ export function createApp(options: CreateAppOptions = {}) {
   const reviewReadLimiter =
     options.readRateLimiter ??
     new TransactionalRateLimiter(AI_CONFIG.rateLimitWindowMs, 60, 600, redisBackend);
+  const verificationRateLimiter =
+    options.verificationRateLimiter ??
+    new TransactionalRateLimiter(AI_CONFIG.rateLimitWindowMs, 6, 60, redisBackend);
+  const accountDeleteRateLimiter =
+    options.accountDeleteRateLimiter ??
+    new TransactionalRateLimiter(AI_CONFIG.rateLimitWindowMs, 5, 20, redisBackend);
   const provider = options.provider ?? createGeminiProvider(process.env.GEMINI_API_KEY);
   const scopeDriftProvider =
     options.scopeDriftProvider ?? createScopeDriftGeminiProvider(process.env.GEMINI_API_KEY);
@@ -89,22 +111,106 @@ export function createApp(options: CreateAppOptions = {}) {
   const accountDeleteStore =
     options.accountDeleteStore ?? createFirestoreRestAccountDeleteStore();
   const appCheckEnforced = options.appCheckEnforced ?? isAppCheckEnforced();
+  const aiConfigured = Boolean(
+    process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
+  );
 
-  // Health check (exposes no secrets or client data)
+  // Health check (exposes no secrets or client data; reports real runtime rate-limiter state)
   app.get('/api/health', (_req, res) => {
+    const rlStatus = rateLimiter.getStatus();
+    const appCheckStatus = getAppCheckRuntimeStatus();
     res.json({
       ok: true,
       service: 'BriefReady',
       promptVersion: AI_CONFIG.promptVersion,
       schemaVersion: AI_CONFIG.schemaVersion,
-      aiConfigured: Boolean(
-        process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
-      ),
+      aiConfigured,
       aiRequiresSignIn: requireSignInForAi,
       appCheckEnforced,
+      appCheckProjectNumberConfigured: appCheckStatus.projectNumberConfigured,
       globalCapConfigured: globalDailyMaxRequests > 0,
-      distributedRateLimiter: Boolean(redisBackend),
+      distributedRateLimiter: rlStatus.redisActive,
+      rateLimiterMode: rlStatus.mode,
+      redisConfigured: rlStatus.redisConfigured,
+      verificationEndpoints: {
+        privacyStatus: '/api/verification/privacy-status',
+        selfTest: '/api/verification/self-test',
+      },
     });
+  });
+
+  // Backend Verification & Privacy posture endpoint (non-sensitive architectural metadata, rate-limited)
+  app.get('/api/verification/privacy-status', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const rlStatus = rateLimiter.getStatus();
+    const result = await handleGetVerificationPrivacyStatus({
+      clientKey: `ip:${clientIp}`,
+      readRateLimiter: reviewReadLimiter,
+      aiConfigured,
+      aiRequiresSignIn: requireSignInForAi,
+      appCheckEnforced,
+      distributedRateLimiter: rlStatus.redisActive,
+      rateLimiterMode: rlStatus.mode,
+      redisConfigured: rlStatus.redisConfigured,
+    });
+    if (result.headers) {
+      res.set(result.headers);
+    }
+    res.status(result.status).json(result.body);
+  });
+
+  // Authenticated, rate-limited backend Verification Self-Test endpoint
+  app.post('/api/verification/self-test', async (req, res) => {
+    const appCheckResult = await validateOptionalAppCheck({
+      appCheckHeader: req.header('x-firebase-appcheck'),
+      enforced: appCheckEnforced,
+      verifyAppCheck: options.verifyAppCheckToken,
+    });
+    if (!appCheckResult.ok) {
+      res.status(appCheckResult.status).json({
+        ok: false,
+        code: appCheckResult.code,
+        message: appCheckResult.message,
+        nextStep: appCheckResult.nextStep,
+      });
+      return;
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const identity = await resolveRequestIdentity({
+      authHeader: req.header('authorization'),
+      clientIp,
+      verifyToken: options.verifyToken,
+    });
+    if (!identity.ok) {
+      res.status(identity.status).json({
+        ok: false,
+        code: identity.code,
+        message: identity.message,
+        nextStep: identity.nextStep,
+      });
+      return;
+    }
+
+    if (!identity.uid) {
+      res.status(401).json({
+        ok: false,
+        code: 'SIGN_IN_REQUIRED',
+        message: 'Authentication is required to run backend verification self-tests.',
+        nextStep: 'Provide a valid Firebase ID token in the Authorization header.',
+      });
+      return;
+    }
+
+    const result = await handleRunVerificationSelfTest({
+      rawBody: req.body,
+      clientKey: `uid:${identity.uid}`,
+      rateLimiter: verificationRateLimiter,
+    });
+    if (result.headers) {
+      res.set(result.headers);
+    }
+    res.status(result.status).json(result.body);
   });
 
   // Privileged server-side Gemini AI Assist endpoint
@@ -283,9 +389,22 @@ export function createApp(options: CreateAppOptions = {}) {
     res.status(result.status).json(result.body);
   });
 
-  // Verified server-side recursive account deletion endpoint
+  // Verified, rate-limited server-side recursive account deletion endpoint
   app.post('/api/account/delete', async (req, res) => {
     const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const limit = await accountDeleteRateLimiter.consumeAsync(`acct-del:ip:${clientIp}`);
+    if (!limit.allowed) {
+      const waitSec = Math.max(1, limit.retryAfterSeconds);
+      res.set('Retry-After', String(waitSec));
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: `Too many account deletion requests. Please wait ${waitSec} seconds before retrying.`,
+        nextStep: 'Wait briefly and retry from Settings & Privacy.',
+      });
+      return;
+    }
+
     const result = await handleAccountDeleteRequest({
       authHeader: req.header('authorization'),
       clientIp,
@@ -295,8 +414,8 @@ export function createApp(options: CreateAppOptions = {}) {
     res.status(result.status).json(result.body);
   });
 
-  // Catch invalid JSON syntax errors and payload size errors cleanly without leaking stack traces
-  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  // Catch invalid JSON syntax errors, payload size errors, and unexpected /api/* failures cleanly without leaking stack traces
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
     const errObj = err as { type?: string; status?: number };
     if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
       res.status(413).json({
@@ -316,6 +435,15 @@ export function createApp(options: CreateAppOptions = {}) {
       });
       return;
     }
+    if (req.path.startsWith('/api/')) {
+      res.status(500).json({
+        ok: false,
+        code: 'INTERNAL_ERROR',
+        message: 'An unexpected server error occurred. Please try again.',
+        nextStep: 'Your local browser analysis remains available without interruption.',
+      });
+      return;
+    }
     next(err);
   });
 
@@ -325,7 +453,11 @@ export function createApp(options: CreateAppOptions = {}) {
 async function startServer() {
   const app = createApp();
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.NODE_ENV !== 'development' && process.env.npm_lifecycle_event === 'start');
+
+  if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

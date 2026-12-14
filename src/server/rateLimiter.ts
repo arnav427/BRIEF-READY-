@@ -22,13 +22,24 @@ export interface DistributedRateLimitBackend {
   }): Promise<RateLimitResult>;
 }
 
+export type RateLimiterBackendMode = 'redis' | 'memory' | 'redis_degraded_fallback';
+
+export interface RateLimiterHealthStatus {
+  mode: RateLimiterBackendMode;
+  redisConfigured: boolean;
+  redisActive: boolean;
+  fallbackCount: number;
+  lastFallbackAt: string | null;
+}
+
 const DAILY_WINDOW_MS = 86_400_000;
 
 /**
  * Atomic sliding-window rate limiter supporting both short burst windows (e.g., per-minute)
  * and daily quotas keyed by verified UID or client IP.
  * Supports optional external Redis REST backend (`RATE_LIMIT_REDIS_REST_URL` +
- * `RATE_LIMIT_REDIS_REST_TOKEN`) with per-key async mutex serialization.
+ * `RATE_LIMIT_REDIS_REST_TOKEN`) with per-key async mutex serialization and honest
+ * runtime degradation reporting if Redis becomes unreachable.
  */
 export class TransactionalRateLimiter {
   private readonly windows = new Map<string, number[]>();
@@ -38,6 +49,9 @@ export class TransactionalRateLimiter {
   private readonly maxRequests: number;
   private readonly dailyMaxRequests: number | null;
   private readonly backend?: DistributedRateLimitBackend;
+  private redisDegraded = false;
+  private fallbackCount = 0;
+  private lastFallbackAt: string | null = null;
 
   constructor(
     windowMs: number,
@@ -49,6 +63,50 @@ export class TransactionalRateLimiter {
     this.maxRequests = maxRequests;
     this.dailyMaxRequests = dailyMaxRequests;
     this.backend = backend;
+  }
+
+  getStatus(): RateLimiterHealthStatus {
+    if (!this.backend) {
+      return {
+        mode: 'memory',
+        redisConfigured: false,
+        redisActive: false,
+        fallbackCount: 0,
+        lastFallbackAt: null,
+      };
+    }
+    if (this.redisDegraded) {
+      return {
+        mode: 'redis_degraded_fallback',
+        redisConfigured: true,
+        redisActive: false,
+        fallbackCount: this.fallbackCount,
+        lastFallbackAt: this.lastFallbackAt,
+      };
+    }
+    return {
+      mode: 'redis',
+      redisConfigured: true,
+      redisActive: true,
+      fallbackCount: this.fallbackCount,
+      lastFallbackAt: this.lastFallbackAt,
+    };
+  }
+
+  private recordRedisSuccess(): void {
+    this.redisDegraded = false;
+  }
+
+  private recordRedisFallback(nowMs: number): void {
+    const wasDegraded = this.redisDegraded;
+    this.redisDegraded = true;
+    this.fallbackCount += 1;
+    this.lastFallbackAt = new Date(nowMs).toISOString();
+    if (!wasDegraded || this.fallbackCount % 50 === 0) {
+      console.warn(
+        `[BriefReady][RateLimiter] Distributed Redis backend unavailable; falling back to single-instance in-memory limiter (fallbackCount=${this.fallbackCount}).`
+      );
+    }
   }
 
   consume(key: string, nowMs = Date.now()): RateLimitResult {
@@ -134,15 +192,17 @@ export class TransactionalRateLimiter {
     try {
       if (this.backend) {
         try {
-          return await this.backend.consume({
+          const result = await this.backend.consume({
             key,
             windowMs: this.windowMs,
             maxRequests: this.maxRequests,
             dailyMaxRequests: this.dailyMaxRequests,
             nowMs,
           });
+          this.recordRedisSuccess();
+          return result;
         } catch {
-          // Fallback cleanly to in-process limiter if external backend is unreachable
+          this.recordRedisFallback(nowMs);
           return this.consume(key, nowMs);
         }
       }
@@ -202,12 +262,15 @@ export class TransactionalRateLimiter {
     try {
       if (this.backend?.consumeDailyOnly) {
         try {
-          return await this.backend.consumeDailyOnly({
+          const result = await this.backend.consumeDailyOnly({
             key,
             dailyMaxRequests,
             nowMs,
           });
+          this.recordRedisSuccess();
+          return result;
         } catch {
+          this.recordRedisFallback(nowMs);
           return this.consumeGlobalDaily(key, dailyMaxRequests, nowMs);
         }
       }
@@ -231,20 +294,61 @@ export class TransactionalRateLimiter {
   }
 }
 
+const PLACEHOLDER_TOKEN_REGEX = /^(?:MY_|YOUR_|REPLACE_|CHANGE_ME|<.+>)/i;
+
+function isValidRedisRestUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === 'https:') {
+      return Boolean(parsed.hostname) && !/example\.com$/i.test(parsed.hostname);
+    }
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function parseRedisCounter(value: unknown): number {
+  const num =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && /^\d+$/.test(value.trim())
+        ? Number(value.trim())
+        : Number.NaN;
+  if (!Number.isInteger(num) || num < 0) {
+    throw new Error('REDIS_INVALID_COUNTER');
+  }
+  return num;
+}
+
 /**
  * Optional Upstash-compatible Redis REST distributed backend when
- * RATE_LIMIT_REDIS_REST_URL and RATE_LIMIT_REDIS_REST_TOKEN are set.
+ * RATE_LIMIT_REDIS_REST_URL and RATE_LIMIT_REDIS_REST_TOKEN are validly configured.
  */
-export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBackend | undefined {
-  const restUrl = process.env.RATE_LIMIT_REDIS_REST_URL?.trim();
-  const restToken = process.env.RATE_LIMIT_REDIS_REST_TOKEN?.trim();
+export function createOptionalRedisRateLimitBackend(overrides?: {
+  url?: string;
+  token?: string;
+  fetchImpl?: typeof fetch;
+}): DistributedRateLimitBackend | undefined {
+  const restUrl = (overrides?.url ?? process.env.RATE_LIMIT_REDIS_REST_URL)?.trim();
+  const restToken = (overrides?.token ?? process.env.RATE_LIMIT_REDIS_REST_TOKEN)?.trim();
   if (!restUrl || !restToken) return undefined;
-  if (!/^https?:\/\/\S+$/i.test(restUrl)) return undefined;
+  if (PLACEHOLDER_TOKEN_REGEX.test(restToken) || PLACEHOLDER_TOKEN_REGEX.test(restUrl)) {
+    return undefined;
+  }
+  if (!isValidRedisRestUrl(restUrl)) return undefined;
 
   const baseUrl = restUrl.replace(/\/+$/, '');
+  const fetchFn = overrides?.fetchImpl ?? fetch;
 
   const runPipeline = async (commands: unknown[][]) => {
-    const res = await fetch(`${baseUrl}/pipeline`, {
+    const res = await fetchFn(`${baseUrl}/pipeline`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${restToken}`,
@@ -285,7 +389,7 @@ export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBacke
       }
 
       const results = await runPipeline(commands);
-      const minCount = Number(results[0]?.result ?? 1);
+      const minCount = parseRedisCounter(results[0]?.result);
       const minResetAt = (bucket + 1) * windowMs;
 
       if (minCount > maxRequests) {
@@ -300,7 +404,7 @@ export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBacke
 
       let dailyRemaining: number | undefined;
       if (dailyMaxRequests !== null) {
-        const dayCount = Number(results[2]?.result ?? 1);
+        const dayCount = parseRedisCounter(results[2]?.result);
         const dayResetAt = (Math.floor(nowMs / DAILY_WINDOW_MS) + 1) * DAILY_WINDOW_MS;
         if (dayCount > dailyMaxRequests) {
           return {
@@ -330,7 +434,7 @@ export function createOptionalRedisRateLimitBackend(): DistributedRateLimitBacke
         ['INCR', dayKey],
         ['EXPIRE', dayKey, 86_460],
       ]);
-      const dayCount = Number(results[0]?.result ?? 1);
+      const dayCount = parseRedisCounter(results[0]?.result);
       const dayResetAt = (dayBucket + 1) * DAILY_WINDOW_MS;
       if (dayCount > dailyMaxRequests) {
         return {

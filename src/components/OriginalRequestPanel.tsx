@@ -393,8 +393,8 @@ export const OriginalRequestPanel: React.FC<OriginalRequestPanelProps> = ({
       )}
 
       {/* Project Configuration Dropdowns */}
-      <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2E8F0] dark:border-[#1E3A5F] grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#F5F8FD]/45 dark:bg-[#071A33]/35">
-        <div>
+      <div className="px-4 sm:px-5 py-3.5 border-b border-[#E2E8F0] dark:border-[#1E3A5F] grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F5F8FD]/45 dark:bg-[#071A33]/35">
+        <div className="sm:col-span-2">
           <label
             htmlFor="project-type-select"
             className="block text-[11px] font-semibold text-[#475569] dark:text-slate-400 mb-1.5"

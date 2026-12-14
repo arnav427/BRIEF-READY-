@@ -1,10 +1,10 @@
-import websiteChecklist from './checklists/website.json';
-import mobileChecklist from './checklists/mobile_app.json';
-import softwareChecklist from './checklists/software.json';
-import designChecklist from './checklists/design_branding.json';
-import videoChecklist from './checklists/video_content.json';
-import marketingChecklist from './checklists/digital_marketing.json';
-import generalChecklist from './checklists/general.json';
+import websiteChecklist from './checklists/website.json' with { type: 'json' };
+import mobileChecklist from './checklists/mobile_app.json' with { type: 'json' };
+import softwareChecklist from './checklists/software.json' with { type: 'json' };
+import designChecklist from './checklists/design_branding.json' with { type: 'json' };
+import videoChecklist from './checklists/video_content.json' with { type: 'json' };
+import marketingChecklist from './checklists/digital_marketing.json' with { type: 'json' };
+import generalChecklist from './checklists/general.json' with { type: 'json' };
 import type {
   AnalysisState,
   ChecklistItem,
@@ -15,8 +15,8 @@ import type {
   Question,
   Requirement,
   ScopeRisk,
-} from './types';
-import { normalise } from './verify';
+} from './types.ts';
+import { normalise } from './verify.ts';
 
 export interface ChecklistPack {
   version: string;

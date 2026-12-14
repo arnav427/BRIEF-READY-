@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Bell,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Cloud,
   CloudOff,
@@ -298,8 +299,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   const displayName =
     (profile?.displayName || user?.displayName || '').trim() ||
     user?.email?.split('@')[0] ||
-    'Guest Session';
-  const displayEmail = user?.email || 'Temporary browser workspace';
+    'Local Session';
+  const displayEmail = user?.email || 'Not signed in · Browser only';
   const visibleAccountLabel = user ? displayName : dict.nav.signIn;
 
   const handleSelectNav = (page: WorkspacePageId) => {
@@ -308,8 +309,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   const renderSidebarNavList = (isCollapsed: boolean) => (
-    <nav aria-label="Workspace navigation" className="flex-1 px-2.5 py-4 overflow-y-auto">
-      <div className="space-y-1.5">
+    <nav aria-label="Workspace navigation" className="flex-1 px-3 py-3 overflow-y-auto">
+      <div className="space-y-1">
         {primaryNavItems.map((item) => {
           const Icon = item.icon;
           const isActive = resolvedRoute.primaryNav === item.id;
@@ -322,28 +323,26 @@ export const AppShell: React.FC<AppShellProps> = ({
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={isCollapsed ? item.label : undefined}
                 title={isCollapsed ? item.label : undefined}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 ${
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-medium transition-all duration-150 cursor-pointer ${
                   isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-between'
                 } ${
                   isLightSidebar
                     ? isActive
-                      ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] font-semibold shadow-2xs'
-                      : 'text-[#1E293B] border border-transparent hover:text-[#071A33] hover:bg-[#F1F5F9]'
+                      ? 'bg-[#2563EB] text-white font-semibold shadow-[0_4px_14px_-2px_rgba(37,99,235,0.45)]'
+                      : 'text-[#334155] hover:text-[#071A33] hover:bg-[#F1F5F9]'
                     : isActive
-                      ? 'bg-gradient-to-r from-[#2563EB]/35 to-[#06B6D4]/20 text-white border border-[#3B82F6]/50 shadow-[0_0_24px_-6px_rgba(59,130,246,0.55)]'
-                      : 'text-slate-200 border border-transparent hover:text-white hover:bg-[#2563EB]/20 hover:border-[#3B82F6]/30'
+                      ? 'bg-gradient-to-r from-[#2563EB] to-[#3B82F6] text-white font-semibold shadow-[0_4px_16px_-2px_rgba(37,99,235,0.55)]'
+                      : 'text-slate-300 hover:text-white hover:bg-white/[0.07]'
                 }`}
               >
                 <span className={`flex items-center gap-3 min-w-0 ${isCollapsed ? 'justify-center' : ''}`}>
                   <Icon
                     className={`w-[18px] h-[18px] shrink-0 transition-colors ${
-                      isLightSidebar
-                        ? isActive
-                          ? 'text-[#2563EB]'
-                          : 'text-[#475569] group-hover:text-[#071A33]'
-                        : isActive
-                          ? 'text-[#38BDF8]'
-                          : 'text-slate-300 group-hover:text-white'
+                      isActive
+                        ? 'text-white'
+                        : isLightSidebar
+                          ? 'text-[#64748B] group-hover:text-[#071A33]'
+                          : 'text-slate-400 group-hover:text-white'
                     }`}
                   />
                   {!isCollapsed && <span className="truncate whitespace-nowrap">{item.label}</span>}
@@ -352,9 +351,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 {!isCollapsed && item.badge !== undefined && (
                   <span
                     className={`text-[11px] font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
-                      isLightSidebar
-                        ? 'bg-[#E2E8F0] text-[#0F172A]'
-                        : 'bg-white/15 text-white'
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : isLightSidebar
+                          ? 'bg-[#E2E8F0] text-[#10213D]'
+                          : 'bg-white/10 text-slate-200'
                     }`}
                   >
                     {item.badge}
@@ -366,11 +367,11 @@ export const AppShell: React.FC<AppShellProps> = ({
               {isCollapsed && (
                 <div
                   role="tooltip"
-                  className="pointer-events-none hidden lg:group-hover:flex lg:group-focus-within:flex items-center gap-2 absolute left-full top-1/2 -translate-y-1/2 ml-3 z-50 px-2.5 py-1.5 rounded-lg bg-[#071A33] text-white text-xs font-medium border border-[#3B82F6]/30 shadow-xl whitespace-nowrap"
+                  className="pointer-events-none hidden lg:group-hover:flex lg:group-focus-within:flex items-center gap-2 absolute left-full top-1/2 -translate-y-1/2 ml-3 z-50 px-2.5 py-1.5 rounded-lg bg-[#071A33] text-white text-xs font-medium border border-[#3B82F6]/35 shadow-xl whitespace-nowrap"
                 >
                   <span>{item.label}</span>
                   {item.badge !== undefined && (
-                    <span className="font-mono text-[11px] text-[#22D3EE] tabular-nums">
+                    <span className="font-mono text-[11px] text-[#38BDF8] tabular-nums">
                       {item.badge}
                     </span>
                   )}
@@ -386,127 +387,241 @@ export const AppShell: React.FC<AppShellProps> = ({
   const mobileBottomItems = primaryNavItems.slice(0, 5);
 
   return (
-    <div className="min-h-screen flex bg-[#F5F8FD] dark:bg-[#071A33] text-[#10243A] dark:text-[#F1F5F9]">
+    <div className="min-h-screen flex bg-[#F5F8FD] dark:bg-[#071A33] text-[#10213D] dark:text-[#F1F5F9]">
       {/* Fixed Collapsible Left Sidebar (Desktop) */}
       <motion.aside
         initial={false}
-        animate={{ width: collapsed ? 72 : 256 }}
+        animate={{ width: collapsed ? 72 : 260 }}
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         data-sidebar-theme={sidebarTheme}
         className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-screen border-r z-30 select-none transition-colors ${
           isLightSidebar
             ? 'bg-white text-[#1E293B] border-[#E2E8F0]'
-            : 'bg-[#071A33] text-slate-100 border-[#16345C]'
+            : 'bg-[#071A33] text-slate-100 border-[#122B4E]'
         }`}
       >
         {/* Brand Row */}
         <div
-          className={`h-16 px-3.5 border-b flex items-center ${
-            isLightSidebar ? 'border-[#E2E8F0]' : 'border-[#16345C]'
-          } ${collapsed ? 'justify-center' : 'justify-between gap-2'}`}
+          className={`px-4 pt-5 pb-4 flex items-start ${
+            collapsed ? 'justify-center px-2' : 'justify-between gap-2'
+          }`}
         >
           <button
             type="button"
             onClick={() => handleSelectNav('overview')}
             aria-label={collapsed ? 'BriefReady Home' : undefined}
-            className="flex items-center gap-2.5 min-w-0 text-left"
+            className="flex items-start gap-3 min-w-0 text-left cursor-pointer group"
           >
-            {collapsed ? (
-              <BrandMark className="w-8 h-8 shrink-0" />
-            ) : (
-              <>
-                <BrandLockup
-                  showTagline
-                  tone={isLightSidebar ? 'light' : 'dark'}
-                  iconSizeClass="w-8 h-8"
-                  titleClassName="text-[15px] font-bold tracking-tight"
-                  taglineClassName="text-[10px] font-medium"
-                />
+            <BrandMark className="w-9 h-9 shrink-0 mt-0.5" />
+            {!collapsed && (
+              <div className="min-w-0">
+                <div
+                  className={`text-[17px] font-bold tracking-tight leading-tight ${
+                    isLightSidebar ? 'text-[#071A33]' : 'text-white'
+                  }`}
+                >
+                  {dict.brand}
+                </div>
+                <p
+                  className={`mt-1 text-[11px] leading-[1.35] font-medium ${
+                    isLightSidebar ? 'text-[#64748B]' : 'text-slate-300/85'
+                  }`}
+                >
+                  {BRAND_TAGLINE}
+                </p>
                 <span className="sr-only"> — Home</span>
-              </>
+              </div>
             )}
           </button>
-
-          {!collapsed && (
-            <button
-              type="button"
-              onClick={() => setCollapsedState(true)}
-              aria-label="Collapse sidebar"
-              title={`Collapse sidebar (${isMac ? '⌘B' : 'Ctrl+B'})`}
-              className={`p-1.5 rounded-lg transition-colors shrink-0 ${
-                isLightSidebar
-                  ? 'text-[#475569] hover:text-[#071A33] hover:bg-[#F1F5F9]'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-          )}
         </div>
-
-        {collapsed && (
-          <div className="px-2.5 pt-2.5 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setCollapsedState(false)}
-              aria-label="Expand sidebar"
-              title={`Expand sidebar (${isMac ? '⌘B' : 'Ctrl+B'})`}
-              className={`w-full py-2 flex items-center justify-center rounded-lg transition-colors ${
-                isLightSidebar
-                  ? 'text-[#475569] hover:text-[#071A33] hover:bg-[#F1F5F9]'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
 
         {renderSidebarNavList(collapsed)}
 
-        {/* Sidebar Footer: Mode status (real, honest state) */}
-        <div
-          className={`p-3 border-t ${
-            isLightSidebar ? 'border-[#E2E8F0]' : 'border-[#16345C]'
-          }`}
-        >
+        {/* Sidebar Bottom Stack: Local Privacy Card + Honest Account Card + Collapse Control */}
+        <div className={`px-3 pb-3.5 pt-2 space-y-2.5 ${collapsed ? 'px-2' : ''}`}>
           {collapsed ? (
-            <div
-              title={activeProjectTitle ? `Saved Project: ${activeProjectTitle}` : 'Temporary Browser Analysis'}
-              className={`flex justify-center py-1 ${
-                isLightSidebar ? 'text-[#2563EB]' : 'text-[#22D3EE]'
-              }`}
-            >
-              <Lock className="w-4 h-4" />
-            </div>
+            <>
+              <button
+                type="button"
+                onClick={() => handleSelectNav('privacy')}
+                title="Local Analysis Engine — Active in browser"
+                aria-label="Local Analysis Engine privacy details"
+                className={`w-full py-2 flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  isLightSidebar
+                    ? 'bg-[#F5F8FD] border-[#E2E8F0] text-[#2563EB] hover:bg-[#EFF6FF]'
+                    : 'bg-[#0C2242] border-[#1A3863] text-[#38BDF8] hover:bg-[#112D55]'
+                }`}
+              >
+                <Lock className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCollapsedState(false)}
+                aria-label="Expand sidebar"
+                title={`Expand sidebar (${isMac ? '⌘B' : 'Ctrl+B'})`}
+                className={`w-full py-2 flex items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                  isLightSidebar
+                    ? 'border-[#E2E8F0] text-[#475569] hover:text-[#071A33] hover:bg-[#F1F5F9]'
+                    : 'border-[#1A3863] text-slate-300 hover:text-white hover:bg-white/[0.07]'
+                }`}
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </>
           ) : (
-            <div
-              className={`p-2.5 rounded-xl border space-y-1 ${
-                isLightSidebar
-                  ? 'bg-[#F8FAFC] border-[#E2E8F0]'
-                  : 'bg-[#0B2545] border-[#1E3A5F]'
-              }`}
-            >
+            <>
+              {/* Local Analysis Engine Privacy Status Card */}
               <div
-                className={`flex items-center gap-1.5 text-[11px] font-semibold ${
-                  isLightSidebar ? 'text-[#1D4ED8]' : 'text-[#38BDF8]'
+                className={`p-3.5 rounded-xl border space-y-2 ${
+                  isLightSidebar
+                    ? 'bg-[#F5F8FD] border-[#E2E8F0]'
+                    : 'bg-[#0C2242] border-[#1A3863]'
                 }`}
               >
-                <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">
-                  {activeProjectTitle ? 'Saved Project Mode' : 'Temporary Analysis'}
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-semibold truncate ${
+                      isLightSidebar ? 'text-[#10213D]' : 'text-white'
+                    }`}
+                  >
+                    Local Analysis Engine
+                  </span>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                      isLightSidebar
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/25'
+                    }`}
+                  >
+                    Active
+                  </span>
+                </div>
+                <p
+                  className={`text-[11px] leading-[1.45] ${
+                    isLightSidebar ? 'text-[#475569]' : 'text-slate-300/90'
+                  }`}
+                >
+                  Your data is analysed locally in your browser. Nothing leaves your device unless
+                  you choose AI assistance.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleSelectNav('privacy')}
+                  className={`inline-flex items-center gap-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                    isLightSidebar
+                      ? 'text-[#2563EB] hover:text-[#1D4ED8]'
+                      : 'text-[#38BDF8] hover:text-[#7DD3FC]'
+                  }`}
+                >
+                  <span>Learn more about privacy</span>
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </button>
               </div>
-              <p
-                className={`text-[11px] leading-snug ${
-                  isLightSidebar ? 'text-[#475569]' : 'text-slate-300'
+
+              {/* Honest Account / Sync Card (never shows fake Guest User) */}
+              {authReady && (
+                <div
+                  className={`p-3 rounded-xl border space-y-2.5 ${
+                    isLightSidebar
+                      ? 'bg-[#F8FAFC] border-[#E2E8F0]'
+                      : 'bg-[#0C2242] border-[#1A3863]'
+                  }`}
+                >
+                  {user ? (
+                    <>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <UserAvatar
+                          photoUrl={avatarUrl}
+                          name={displayName}
+                          email={user.email}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              isLightSidebar ? 'text-[#10213D]' : 'text-white'
+                            }`}
+                          >
+                            {displayName}
+                          </div>
+                          <div
+                            className={`text-[11px] truncate ${
+                              isLightSidebar ? 'text-[#64748B]' : 'text-slate-400'
+                            }`}
+                          >
+                            {user.email || 'Signed in'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectNav('privacy')}
+                        className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          isLightSidebar
+                            ? 'bg-white border-[#E2E8F0] text-[#10213D] hover:bg-[#F1F5F9]'
+                            : 'bg-white/[0.06] border-white/10 text-slate-100 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        Manage account
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                            isLightSidebar
+                              ? 'bg-[#EFF6FF] text-[#2563EB] border border-[#DBEAFE]'
+                              : 'bg-[#13325C] text-[#38BDF8] border border-[#1E4478]'
+                          }`}
+                        >
+                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div
+                            className={`text-xs font-semibold truncate ${
+                              isLightSidebar ? 'text-[#10213D]' : 'text-white'
+                            }`}
+                          >
+                            Local Session
+                          </div>
+                          <div
+                            className={`text-[11px] truncate ${
+                              isLightSidebar ? 'text-[#64748B]' : 'text-slate-400'
+                            }`}
+                          >
+                            Not signed in
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenAuth}
+                        className="w-full py-2 px-3 rounded-lg text-xs font-semibold bg-gradient-to-r from-[#2563EB] to-[#3B82F6] text-white shadow-xs hover:brightness-105 active:brightness-95 transition-all cursor-pointer"
+                      >
+                        Sign in / Sync
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom Collapse Control */}
+              <button
+                type="button"
+                onClick={() => setCollapsedState(true)}
+                aria-label="Collapse sidebar"
+                title={`Collapse sidebar (${isMac ? '⌘B' : 'Ctrl+B'})`}
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                  isLightSidebar
+                    ? 'border-[#E2E8F0] text-[#475569] hover:text-[#071A33] hover:bg-[#F5F8FD]'
+                    : 'border-[#1A3863] text-slate-300 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
-                {activeProjectTitle
-                  ? `Active: ${activeProjectTitle}`
-                  : 'Deterministic rules run locally in browser memory.'}
-              </p>
-            </div>
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Collapse</span>
+              </button>
+            </>
           )}
         </div>
       </motion.aside>
@@ -535,28 +650,31 @@ export const AppShell: React.FC<AppShellProps> = ({
               }`}
             >
               <div
-                className={`h-16 px-4 border-b flex items-center justify-between ${
+                className={`min-h-16 px-4 py-3 border-b flex items-center justify-between gap-2 ${
                   isLightSidebar ? 'border-[#E2E8F0]' : 'border-[#16345C]'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => handleSelectNav('overview')}
-                  className="flex items-center gap-2.5 min-w-0 text-left"
+                  className="flex items-start gap-2.5 min-w-0 text-left"
                 >
                   <BrandLockup
                     showTagline
+                    wrapTagline
                     tone={isLightSidebar ? 'light' : 'dark'}
                     iconSizeClass="w-8 h-8"
                     titleClassName="text-base font-bold tracking-tight"
-                    taglineClassName="text-[10.5px] font-medium"
+                    taglineClassName={`text-[11px] font-medium ${
+                      isLightSidebar ? '!text-[#64748B]' : '!text-slate-300/85'
+                    }`}
                   />
                 </button>
                 <button
                   type="button"
                   onClick={() => setMobileDrawerOpen(false)}
                   aria-label="Close menu"
-                  className={`min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg ${
+                  className={`min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center rounded-lg ${
                     isLightSidebar
                       ? 'text-[#334155] hover:bg-[#F1F5F9]'
                       : 'text-slate-200 hover:bg-white/10'
@@ -613,14 +731,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Header */}
         <header className="sticky top-0 z-20 h-16 bg-white/95 dark:bg-[#0B2545]/95 backdrop-blur-md border-b border-[#E2E8F0] dark:border-[#1E3A5F]">
-          <div className="h-full max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
-            {/* Left: Mobile Menu + Brand (mobile) + Page Breadcrumb */}
-            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="h-full max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-3 sm:gap-5">
+            {/* Left: Mobile Menu + Mobile Brand + Prominent Global Search Field */}
+            <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(true)}
                 aria-label="Open navigation menu"
-                className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-[#10243A] dark:text-slate-200 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]"
+                className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl text-[#10213D] dark:text-slate-200 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C]"
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -636,52 +754,28 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </span>
               </button>
 
-              <div className="hidden sm:flex items-center gap-2 text-xs min-w-0">
-                <BrandMark className="w-5 h-5 hidden lg:inline-block" />
-                <span className="font-bold text-[13px] text-[#475569] dark:text-slate-300 whitespace-nowrap">
-                  {dict.brand}
-                </span>
-                <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
-                  /
-                </span>
-                <span className="font-semibold text-[#10243A] dark:text-white truncate">
-                  {resolvedRoute.title}
-                </span>
-                {activeProjectTitle && resolvedRoute.projectTab && (
-                  <>
-                    <span className="text-slate-400 dark:text-slate-500" aria-hidden="true">
-                      /
-                    </span>
-                    <span className="text-[#1D4ED8] dark:text-[#38BDF8] font-medium truncate max-w-[200px]">
-                      {activeProjectTitle}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Center: Functional Global Search */}
-            <div ref={searchBoxRef} className="relative flex-1 max-w-md hidden md:block">
-              <Search
-                className="w-4 h-4 text-[#475569] dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onFocus={() => setSearchFocused(true)}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchFocused(true);
-                }}
-                placeholder="Search pages, projects, requirements... (/)"
-                aria-label="Global workspace search"
-                className="w-full pl-9 pr-14 py-2 text-xs rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33]/80 text-[#10243A] dark:text-slate-100 placeholder:text-[#475569] dark:placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#071A33] transition-colors"
-              />
-              <kbd className="hidden xl:inline-block absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[10px] font-mono text-[#475569] dark:text-slate-300 bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded">
-                {isMac ? '⌘K' : 'Ctrl+K'}
-              </kbd>
+              {/* Prominent Global Search Bar (matching reference top-left placement) */}
+              <div ref={searchBoxRef} className="relative flex-1 max-w-md hidden md:block">
+                <Search
+                  className="w-4 h-4 text-[#64748B] dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={searchQuery}
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  placeholder="Search projects, pages, requirements..."
+                  aria-label="Global workspace search"
+                  className="w-full pl-10 pr-4 lg:pr-20 py-2 text-xs sm:text-[13px] rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-[#F5F8FD] dark:bg-[#071A33]/80 text-[#10213D] dark:text-slate-100 placeholder:text-[#64748B] dark:placeholder:text-slate-400 focus:bg-white dark:focus:bg-[#071A33] focus:border-[#3B82F6] transition-colors"
+                />
+                <kbd className="hidden lg:inline-block pointer-events-none select-none absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-0.5 text-[11px] font-mono text-[#64748B] dark:text-slate-300 bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] rounded-md shadow-2xs">
+                  {isMac ? '⌘K' : 'Ctrl + K'}
+                </kbd>
 
               {searchFocused && searchQuery.trim() && (
                 <div className="absolute left-0 right-0 mt-2 rounded-xl bg-white dark:bg-[#0B2545] border border-slate-200 dark:border-[#1E3A5F] shadow-xl overflow-hidden z-40 max-h-96 overflow-y-auto">
@@ -810,10 +904,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                   )}
                 </div>
               )}
+              </div>
             </div>
 
-            {/* Right: Cloud Sync Status, Language, Theme, Real Notifications, Profile Dropdown */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Right: Cloud Sync Status, Theme, Language, Real Notifications, Profile / Sign in */}
+            <div className="flex items-center gap-2 shrink-0">
               {/* Cloud Synchronization Status Indicator */}
               {syncInfo && syncInfo.status !== 'idle' && (
                 <button
@@ -847,9 +942,20 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </button>
               )}
 
+              {/* Theme Toggle (Reference order: Theme -> Language -> Sign in/Profile) */}
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label={isDarkActive ? dict.header.lightMode : dict.header.darkMode}
+                title={isDarkActive ? dict.header.lightMode : dict.header.darkMode}
+                className="min-w-[40px] min-h-[40px] sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#071A33]/70 text-[#475569] dark:text-slate-200 hover:text-[#10213D] dark:hover:text-white hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors shrink-0 cursor-pointer"
+              >
+                {isDarkActive ? <Sun className="w-4 h-4 text-[#38BDF8]" /> : <Moon className="w-4 h-4 text-[#475569]" />}
+              </button>
+
               {/* Language Selector */}
-              <div className="hidden sm:flex items-center px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#071A33]/60">
-                <Globe className="w-3.5 h-3.5 text-[#475569] dark:text-slate-300 mr-1.5" aria-hidden="true" />
+              <div className="hidden sm:flex items-center h-9 px-3 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#071A33]/70 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors">
+                <Globe className="w-3.5 h-3.5 text-[#475569] dark:text-slate-300 mr-1.5 shrink-0" aria-hidden="true" />
                 <label htmlFor="topbar-lang-select" className="sr-only">
                   Interface language
                 </label>
@@ -857,7 +963,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   id="topbar-lang-select"
                   value={uiLanguage}
                   onChange={(e) => onUiLanguageChange(e.target.value as SupportedUiLanguage)}
-                  className="text-xs font-medium bg-transparent text-[#10243A] dark:text-slate-200 cursor-pointer focus:outline-none"
+                  className="text-xs font-medium bg-transparent text-[#10213D] dark:text-slate-100 cursor-pointer focus:outline-none pr-1"
                 >
                   {UI_LANGUAGE_OPTIONS.map((opt) => (
                     <option key={opt.code} value={opt.code} className="bg-white dark:bg-[#0B2545]">
@@ -866,17 +972,6 @@ export const AppShell: React.FC<AppShellProps> = ({
                   ))}
                 </select>
               </div>
-
-              {/* Theme Toggle */}
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label={isDarkActive ? dict.header.lightMode : dict.header.darkMode}
-                title={isDarkActive ? dict.header.lightMode : dict.header.darkMode}
-                className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2 inline-flex items-center justify-center rounded-lg border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#10243A] dark:text-slate-200 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors shrink-0"
-              >
-                {isDarkActive ? <Sun className="w-4 h-4 text-[#22D3EE]" /> : <Moon className="w-4 h-4 text-[#2563EB]" />}
-              </button>
 
               {/* Real Notifications Icon (ONLY rendered when real notifications exist) */}
               {notifications.length > 0 && (
@@ -940,44 +1035,55 @@ export const AppShell: React.FC<AppShellProps> = ({
                 </div>
               )}
 
-              {/* Account Avatar & Dropdown */}
+              {/* Account Profile Dropdown OR Prominent Royal Blue Sign in Button */}
               {authReady && (
                 <div ref={accountRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountOpen((v) => !v);
-                      setNotifOpen(false);
-                    }}
-                    aria-expanded={accountOpen}
-                    aria-label={`${visibleAccountLabel} account menu`}
-                    className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 flex items-center justify-center gap-2 px-2 sm:pl-1.5 sm:pr-2.5 py-1 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#071A33]/70 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors"
-                  >
-                    <UserAvatar
-                      photoUrl={avatarUrl}
-                      name={user ? displayName : 'Guest'}
-                      email={user?.email}
-                      size="xs"
-                      decorative
-                    />
-                    <span className="hidden sm:inline text-xs font-medium text-[#10243A] dark:text-slate-100 max-w-[120px] truncate whitespace-nowrap">
-                      {visibleAccountLabel}
-                    </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#475569] dark:text-slate-300 shrink-0" />
-                  </button>
+                  {user ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountOpen((v) => !v);
+                        setNotifOpen(false);
+                      }}
+                      aria-expanded={accountOpen}
+                      aria-label={`${visibleAccountLabel} account menu`}
+                      className="min-h-[40px] sm:h-9 flex items-center justify-center gap-2 px-2 sm:pl-1.5 sm:pr-2.5 rounded-xl border border-[#E2E8F0] dark:border-[#1E3A5F] bg-white dark:bg-[#071A33]/70 hover:bg-[#F5F8FD] dark:hover:bg-[#13325C] transition-colors cursor-pointer"
+                    >
+                      <UserAvatar
+                        photoUrl={avatarUrl}
+                        name={displayName}
+                        email={user.email}
+                        size="xs"
+                        decorative
+                      />
+                      <span className="hidden sm:inline text-xs font-semibold text-[#10213D] dark:text-slate-100 max-w-[120px] truncate whitespace-nowrap">
+                        {visibleAccountLabel}
+                      </span>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#64748B] dark:text-slate-300 shrink-0" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onOpenAuth}
+                      className="min-h-[40px] sm:h-9 inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#3B82F6] text-white text-xs font-semibold shadow-[0_2px_10px_-2px_rgba(37,99,235,0.5)] hover:brightness-105 active:brightness-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <UserIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>{dict.nav.signIn}</span>
+                    </button>
+                  )}
 
-                  {accountOpen && (
+                  {user && accountOpen && (
                     <div className="absolute right-0 mt-2 w-64 rounded-xl bg-white dark:bg-[#0B2545] border border-[#E2E8F0] dark:border-[#1E3A5F] shadow-xl overflow-hidden z-40">
                       <div className="px-4 py-3 border-b border-[#E2E8F0] dark:border-[#1E3A5F] flex items-center gap-3">
                         <UserAvatar
                           photoUrl={avatarUrl}
-                          name={user ? displayName : 'Guest'}
-                          email={user?.email}
+                          name={displayName}
+                          email={user.email}
                           size="md"
                         />
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#10243A] dark:text-white truncate">
-                            {user ? displayName : 'Temporary Workspace'}
+                          <div className="text-xs font-semibold text-[#10213D] dark:text-white truncate">
+                            {displayName}
                           </div>
                           {user && !hasExplicitDisplayName && (
                             <button
